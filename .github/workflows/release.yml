@@ -71,10 +71,17 @@ jobs:
             exit 1
           fi
           VER="${TAG#v}"
+          BASE_VER="${VER%%-*}"
+          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE_VER"
+          if [[ "$V_MAJ" =~ ^[0-9]+$ && "$V_MIN" =~ ^[0-9]+$ && "$V_PAT" =~ ^[0-9]+$ ]]; then
+            VER_CODE=$(( 10#$V_MAJ * 10000 + 10#$V_MIN * 100 + 10#$V_PAT ))
+          else
+            VER_CODE=$(( 10000 + GITHUB_RUN_NUMBER ))
+          fi
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=${VER}" >> "$GITHUB_ENV"
-          echo "APP_VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
-          echo "Version set to ${VER} (code ${GITHUB_RUN_NUMBER}, tag ${TAG})"
+          echo "APP_VERSION_CODE=${VER_CODE}" >> "$GITHUB_ENV"
+          echo "Version set to ${VER} (code ${VER_CODE}, tag ${TAG})"
 
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon
