@@ -173,10 +173,11 @@ class DictionaryRepository(private val context: Context) {
                     }
                     ?: run {
                         val hiRes = translateInline(cleaned, "hi", "Hindi").getOrNull()?.trim().orEmpty()
-                        if (hiRes.isNotBlank() && isValidTranslation(cleaned, hiRes, "hi")) {
-                            onlineHindiCache[cleaned] = hiRes.substringBefore('/').substringBefore(',').trim()
+                        val shortHi = hiRes.substringBefore('/').substringBefore(',').trim()
+                        if (shortHi.isNotBlank() && isValidSingleWordHint(cleaned, shortHi, "hi")) {
+                            onlineHindiCache[cleaned] = shortHi
                             saveOnlineCache()
-                            hiRes
+                            shortHi
                         } else ""
                     }
 
@@ -210,12 +211,26 @@ class DictionaryRepository(private val context: Context) {
             }
         }
 
-        // Split long paragraphs at sentence/space boundaries to avoid mid-word cuts (max 2 chunks / ~850 chars)
+        // Primary: Google Translate Neural MT (clean accurate words & full paragraphs, no crowdsourced garbage)
+        // Fallback: MyMemory with strict validation
         runCatching {
-            val chunks = splitForTranslation(cleaned, maxChunkLen = 420, maxChunks = 2)
+            val isSingleWord = !cleaned.contains(' ')
+            val chunks = splitForTranslation(cleaned, maxChunkLen = 900, maxChunks = 2)
             val translatedParts = mutableListOf<String>()
             for (chunk in chunks) {
-                val part = requestMyMemoryTranslation(chunk, targetLangCode, targetLangName)
+                val googleRes = runCatching { requestGoogleTranslate(chunk, targetLangCode) }.getOrNull()
+                val part = if (!googleRes.isNullOrBlank() &&
+                    isValidTranslation(chunk, googleRes, targetLangCode) &&
+                    (!isSingleWord || isValidSingleWordHint(chunk, googleRes, targetLangCode))
+                ) {
+                    googleRes
+                } else {
+                    val mmRes = requestMyMemoryTranslation(chunk.take(420), targetLangCode, targetLangName)
+                    if (isSingleWord && !isValidSingleWordHint(chunk, mmRes, targetLangCode)) {
+                        throw IllegalStateException("No clean $targetLangName translation found for \"$chunk\".")
+                    }
+                    mmRes
+                }
                 if (part.isNotBlank()) translatedParts.add(part)
             }
             val joined = translatedParts.joinToString(" ").trim()
@@ -223,6 +238,33 @@ class DictionaryRepository(private val context: Context) {
                 throw IllegalStateException("No $targetLangName translation returned.")
             }
             joined
+        }
+    }
+
+    private fun requestGoogleTranslate(text: String, targetLangCode: String): String {
+        val encodedText = URLEncoder.encode(text, "UTF-8")
+        val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=$targetLangCode&dt=t&q=$encodedText")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6000
+            readTimeout = 7000
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        return try {
+            if (conn.responseCode != 200) {
+                throw IllegalStateException("Google Translate HTTP ${conn.responseCode}")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = JSONArray(body)
+            val sentences = root.optJSONArray(0) ?: throw IllegalStateException("Empty translation array")
+            val sb = StringBuilder()
+            for (i in 0 until sentences.length()) {
+                val seg = sentences.optJSONArray(i)?.optString(0, "").orEmpty()
+                sb.append(seg)
+            }
+            sb.toString().trim()
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -264,6 +306,10 @@ class DictionaryRepository(private val context: Context) {
     }
 
     companion object {
+        private val DEVANAGARI_REGEX = Regex("[\\u0900-\\u097F]")
+        private val LATIN_REGEX = Regex("[A-Za-z]")
+        private val DIGIT_REGEX = Regex("[0-9]")
+
         internal fun isValidTranslation(source: String, translated: String, targetLangCode: String): Boolean {
             val clean = translated.trim()
             if (clean.isBlank()) return false
@@ -279,6 +325,28 @@ class DictionaryRepository(private val context: Context) {
             }
             if (targetLangCode == "hi" && clean.equals(source.trim(), ignoreCase = true)) {
                 return false
+            }
+            return true
+        }
+
+        /**
+         * Strict validator for single-word inline Hindi hints.
+         * Rejects crowdsourced MyMemory garbage such as:
+         * - English sentences ("That you had told me")
+         * - Romanized Hinglish ("uske", "gari")
+         * - Mixed Latin/digits ("जोरदार स्वागत है6", "इवध्या लावकर av")
+         * - Questions or full sentences ("तैरना कौन नहीं जानता?", "बर्बाद नहीं होता है।")
+         */
+        internal fun isValidSingleWordHint(source: String, hint: String, targetLangCode: String = "hi"): Boolean {
+            if (!isValidTranslation(source, hint, targetLangCode)) return false
+            val clean = hint.trim()
+            if (clean.length > 28) return false
+            if (DIGIT_REGEX.containsMatchIn(clean)) return false
+            if (clean.contains('?') || clean.contains('!') || clean.contains('।') || clean.contains('.')) return false
+            if (clean.split(Regex("\\s+")).size > 3) return false
+            if (targetLangCode == "hi") {
+                if (!DEVANAGARI_REGEX.containsMatchIn(clean)) return false
+                if (LATIN_REGEX.containsMatchIn(clean)) return false
             }
             return true
         }
@@ -422,12 +490,17 @@ class DictionaryRepository(private val context: Context) {
         "were", "been", "into", "more", "some", "them", "then", "than", "when", "what", "will"
     )
 
-    private fun cacheFile(): File = File(context.filesDir, "online_hindi_cache.json")
+    private fun cacheFile(): File = File(context.filesDir, "online_hindi_cache_v2.json")
 
     private fun ensureOnlineCacheLoaded() {
         if (cacheLoaded) return
         synchronized(cacheLock) {
             if (cacheLoaded) return
+            // Purge old v1 cache that could contain crowdsourced MyMemory garbage entries
+            runCatching {
+                val legacy = File(context.filesDir, "online_hindi_cache.json")
+                if (legacy.exists()) legacy.delete()
+            }
             var purgedAny = false
             runCatching {
                 val f = cacheFile()
@@ -435,10 +508,14 @@ class DictionaryRepository(private val context: Context) {
                     val obj = JSONObject(f.readText(Charsets.UTF_8))
                     val keys = obj.keys()
                     while (keys.hasNext()) {
-                        val k = keys.next()
+                        val k = keys.next().lowercase()
                         val v = obj.optString(k, "").trim()
-                        if (k.isNotBlank() && isValidTranslation(k, v, "hi") && v.length <= 40) {
-                            onlineHindiCache[k.lowercase()] = v
+                        if (k.isNotBlank() &&
+                            com.pustak.reader.data.learning.EnglishHelper.wordLevel(k) !=
+                            com.pustak.reader.data.learning.EnglishHelper.WordLevel.EASY &&
+                            isValidSingleWordHint(k, v, "hi")
+                        ) {
+                            onlineHindiCache[k] = v
                         } else {
                             purgedAny = true
                         }
@@ -487,22 +564,30 @@ class DictionaryRepository(private val context: Context) {
 
     /**
      * Extracts genuinely hard words from chapter text based on [learnerLevelName]
-     * (real vocabulary difficulty — NOT raw character count!), uses offline/cached
-     * meanings immediately, and fetches missing words online (persisted to disk).
+     * (real vocabulary difficulty — NOT raw character count!), skips proper nouns
+     * (words that only ever appear capitalized), uses offline/cached meanings immediately,
+     * and fetches missing words online via Neural MT (persisted cleanly to v2 cache).
      */
     suspend fun extractAndFetchChapterHindiHints(
         chapterText: String,
         learnerLevelName: String,
         maxOnlineCalls: Int = 24
     ): Map<String, String> = withContext(Dispatchers.IO) {
+        val offline = ensureLoaded()
         val combined = HashMap<String, String>(getCachedHindiMap())
+        val lowercaseWords = Regex("\\b[a-z]{4,}\\b").findAll(chapterText).map { it.value }.toSet()
+
         val candidates = chapterText
             .lowercase()
             .split(Regex("[^a-z]+"))
             .filter {
                 it.length >= 3 &&
                     it !in hintStopWords &&
-                    com.pustak.reader.data.learning.EnglishHelper.shouldShowHintForLevel(it, learnerLevelName)
+                    com.pustak.reader.data.learning.EnglishHelper.shouldShowHintForLevel(it, learnerLevelName) &&
+                    (it in lowercaseWords ||
+                        offline.containsKey(it) ||
+                        com.pustak.reader.data.learning.EnglishHelper.wordLevel(it) ==
+                        com.pustak.reader.data.learning.EnglishHelper.WordLevel.HARD)
             }
             .distinct()
             .sortedByDescending {
@@ -524,7 +609,7 @@ class DictionaryRepository(private val context: Context) {
                     semaphore.withPermit {
                         val res = translateInline(word, "hi", "Hindi")
                         val raw = res.getOrNull()?.substringBefore('/')?.substringBefore(',')?.trim().orEmpty()
-                        if (isValidTranslation(word, raw, "hi") && raw.length <= 36) {
+                        if (isValidSingleWordHint(word, raw, "hi")) {
                             onlineHindiCache[word] = raw
                             synchronized(combined) { combined[word] = raw }
                             addedAny = true
@@ -547,6 +632,7 @@ class DictionaryRepository(private val context: Context) {
         limit: Int = 10
     ): List<DictionaryResult> = withContext(Dispatchers.IO) {
         val offline = ensureLoaded()
+        val lowercaseWords = Regex("\\b[a-z]{4,}\\b").findAll(chapterText).map { it.value }.toSet()
         val hindiMap = extractAndFetchChapterHindiHints(
             chapterText = chapterText,
             learnerLevelName = learnerLevelName,
@@ -560,6 +646,10 @@ class DictionaryRepository(private val context: Context) {
                 it.length >= 3 &&
                     it !in hintStopWords &&
                     com.pustak.reader.data.learning.EnglishHelper.shouldShowHintForLevel(it, learnerLevelName) &&
+                    (it in lowercaseWords ||
+                        offline.containsKey(it) ||
+                        com.pustak.reader.data.learning.EnglishHelper.wordLevel(it) ==
+                        com.pustak.reader.data.learning.EnglishHelper.WordLevel.HARD) &&
                     hindiMap.containsKey(it)
             }
             .distinct()

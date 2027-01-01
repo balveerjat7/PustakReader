@@ -57,6 +57,48 @@ class DictionaryValidationTest {
     }
 
     @Test
+    fun isValidSingleWordHint_rejectsScreenshotGarbageAndAcceptsCleanDevanagari() {
+        // Real garbage strings observed in screenshot from MyMemory crowdsourced TM
+        assertFalse(DictionaryRepository.isValidSingleWordHint("had", "That you had told me", "hi"))
+        assertFalse(DictionaryRepository.isValidSingleWordHint("his", "uske", "hi"))
+        assertFalse(DictionaryRepository.isValidSingleWordHint("car", "gari", "hi"))
+        assertFalse(DictionaryRepository.isValidSingleWordHint("fucked", "जोरदार स्वागत है6", "hi"))
+        assertFalse(DictionaryRepository.isValidSingleWordHint("who", "तैरना कौन नहीं जानता?", "hi"))
+        assertFalse(DictionaryRepository.isValidSingleWordHint("Tessa", "इवध्या लावकर av", "hi"))
+        assertFalse(DictionaryRepository.isValidSingleWordHint("wasted", "बर्बाद नहीं होता है।", "hi"))
+        assertFalse(DictionaryRepository.isValidSingleWordHint("and", "मैंने समझा दिया है", "hi"))
+
+        // Valid concise Devanagari word meanings
+        assertTrue(DictionaryRepository.isValidSingleWordHint("stranger", "अजनबी", "hi"))
+        assertTrue(DictionaryRepository.isValidSingleWordHint("huddled", "सिमट गई", "hi"))
+        assertTrue(DictionaryRepository.isValidSingleWordHint("reluctant", "अनिच्छुक", "hi"))
+        assertTrue(DictionaryRepository.isValidSingleWordHint("suffered", "पीड़ित हुए", "hi"))
+    }
+
+    @Test
+    fun shortCommonWords_areNeverHintedEvenForBeginners() {
+        val common = listOf(
+            "the", "and", "for", "all", "she", "had", "was", "who",
+            "his", "him", "car", "now", "out", "ask", "sin", "calm", "huge", "back"
+        )
+        for (word in common) {
+            assertEquals(
+                "Expected '$word' to be EASY",
+                EnglishHelper.WordLevel.EASY,
+                EnglishHelper.wordLevel(word)
+            )
+            assertFalse(
+                "Expected '$word' NOT to be hinted for BEGINNER",
+                EnglishHelper.shouldShowHintForLevel(word, "BEGINNER")
+            )
+        }
+        // Short genuine literary words remain HARD
+        assertEquals(EnglishHelper.WordLevel.HARD, EnglishHelper.wordLevel("grim"))
+        assertEquals(EnglishHelper.WordLevel.HARD, EnglishHelper.wordLevel("wry"))
+        assertEquals(EnglishHelper.WordLevel.HARD, EnglishHelper.wordLevel("foe"))
+    }
+
+    @Test
     fun paragraphKey_ignoresSmartQuotesGlossesAndSpacing() {
         val rawEpub = "“He seemed reluctant,” whispered Mira, looking toward the gate."
         val withDomArtifacts = "\"He seemed reluctant\" whispered Mira   looking toward the gate!"

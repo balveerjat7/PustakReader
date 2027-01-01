@@ -342,7 +342,27 @@ object EnglishHelper {
         "without", "woke", "woman", "women", "wonder", "wonderful", "wood", "word", "words",
         "work", "worked", "working", "world", "worry", "worse", "worst", "worth", "would",
         "wouldn", "write", "writing", "written", "wrong", "wrote", "year", "years", "yellow",
-        "yesterday", "young", "your", "yourself", "zero"
+        "yesterday", "young", "your", "yourself", "zero",
+        // Essential 3-4 letter function words, pronouns, auxiliaries, and everyday vocabulary
+        "the", "and", "for", "are", "but", "not", "you", "all", "any", "can", "had",
+        "her", "was", "one", "our", "out", "day", "get", "has", "him", "his", "how",
+        "man", "new", "now", "old", "see", "two", "way", "who", "boy", "did", "its",
+        "let", "put", "say", "she", "too", "use", "car", "bed", "box", "cut", "dad",
+        "dog", "dry", "eat", "end", "eye", "eyes", "far", "few", "fly", "fun", "god",
+        "got", "gun", "guy", "hat", "hit", "hot", "job", "key", "kid", "law", "lay",
+        "leg", "lie", "lip", "lot", "low", "map", "may", "men", "met", "mom", "mrs",
+        "nor", "off", "own", "pay", "red", "run", "ran", "sat", "saw", "set", "sir",
+        "sit", "six", "sky", "son", "sun", "ten", "top", "try", "war", "wet", "why",
+        "win", "yes", "yet", "ask", "big", "cup", "cat", "pen", "bag", "bus", "ice",
+        "art", "film", "tea", "hair", "arm", "arms", "ear", "ears", "lock", "mark",
+        "spot", "calm", "huge", "back", "been", "onto", "also", "even", "both", "each",
+        "else", "none", "whom", "thus", "once", "near", "soon", "late", "calm", "warm",
+        "heat", "dust", "bone", "soul", "fear", "sad", "mad", "raw", "per", "via",
+        "ago", "sir", "pal", "bit", "air", "age", "act", "add", "bad", "bar", "bay",
+        "buy", "die", "dig", "fit", "fix", "gas", "hid", "hug", "ill", "jam", "joy",
+        "lap", "led", "log", "mad", "mix", "mud", "net", "nod", "nut", "odd", "oil",
+        "pan", "pet", "pie", "pin", "pop", "pot", "raw", "row", "rub", "sad", "shy",
+        "sin", "sip", "sum", "tag", "tax", "tie", "tip", "toe", "toy", "van", "whoa"
     )
 
     // Genuine literary / advanced words (CEFR C1-C2 / challenging novel vocabulary),
@@ -409,6 +429,9 @@ object EnglishHelper {
         )
         if (easyStems.any { it.isNotEmpty() && it in easyWords }) return WordLevel.EASY
         if (easyStems.any { it.isNotEmpty() && it in hardWords }) return WordLevel.HARD
+
+        // Never treat unknown 3-letter words as hints unless explicitly listed in hardWords
+        if (w.length <= 3) return WordLevel.EASY
 
         if (academicSuffixes.any { w.endsWith(it) } && w.length >= 6) return WordLevel.HARD
         return WordLevel.MEDIUM
