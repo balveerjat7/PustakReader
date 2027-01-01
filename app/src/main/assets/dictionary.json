@@ -1,268 +1,85 @@
 {
-  "adventure": {
-    "phonetic": "/ədˈven.tʃər/",
-    "partOfSpeech": "noun",
-    "definition": "An unusual and exciting or daring experience or journey.",
-    "example": "Reading a great book is an adventure of the mind.",
-    "hindi": "रोमांचक अनुभव / साहसिक यात्रा"
-  },
-  "ancient": {
-    "phonetic": "/ˈeɪn.ʃənt/",
-    "partOfSpeech": "adjective",
-    "definition": "Belonging to the very distant past and no longer in existence.",
-    "example": "Ancient libraries preserved wisdom on papyrus scrolls.",
-    "hindi": "प्राचीन / पुराना"
-  },
-  "architecture": {
-    "phonetic": "/ˈɑːr.kɪ.tek.tʃər/",
-    "partOfSpeech": "noun",
-    "definition": "The art or practice of designing and constructing buildings or complex systems.",
-    "example": "The architecture of the old courtyard kept it cool in summer.",
-    "hindi": "वास्तुकला / संरचना"
-  },
-  "breeze": {
-    "phonetic": "/briːz/",
-    "partOfSpeech": "noun",
-    "definition": "A gentle, pleasant wind.",
-    "example": "An evening breeze rustled the pages of her novel.",
-    "hindi": "मृदु हवा / समीर"
-  },
-  "chapter": {
-    "phonetic": "/ˈtʃæp.tər/",
-    "partOfSpeech": "noun",
-    "definition": "A main division of a book, typically with a number or title.",
-    "example": "He promised to read just one more chapter before sleep.",
-    "hindi": "अध्याय"
-  },
-  "clarity": {
-    "phonetic": "/ˈklær.ə.ti/",
-    "partOfSpeech": "noun",
-    "definition": "The quality of being coherent, intelligible, and easy to perceive.",
-    "example": "She wrote with remarkable clarity and warmth.",
-    "hindi": "स्पष्टता"
-  },
-  "compass": {
-    "phonetic": "/ˈkʌm.pəs/",
-    "partOfSpeech": "noun",
-    "definition": "An instrument containing a magnetized pointer showing magnetic north and bearings.",
-    "example": "Curiosity served as his compass through unfamiliar lands.",
-    "hindi": "दिशा-सूचक यंत्र"
-  },
-  "companion": {
-    "phonetic": "/kəmˈpæn.jən/",
-    "partOfSpeech": "noun",
-    "definition": "A person or thing with whom one spends time or travels.",
-    "example": "A pocketbook is a quiet companion on long train journeys.",
-    "hindi": "साथी / मित्र"
-  },
-  "curiosity": {
-    "phonetic": "/ˌkjʊə.riˈɒs.ə.ti/",
-    "partOfSpeech": "noun",
-    "definition": "A strong desire to know or learn something.",
-    "example": "Curiosity drove him to explore every shelf in the attic.",
-    "hindi": "जिज्ञासा"
-  },
-  "dawn": {
-    "phonetic": "/dɔːn/",
-    "partOfSpeech": "noun",
-    "definition": "The first appearance of light in the sky before sunrise.",
-    "example": "They reached the mountain ridge just before dawn.",
-    "hindi": "भोर / सवेरा"
-  },
-  "eloquent": {
-    "phonetic": "/ˈel.ə.kwənt/",
-    "partOfSpeech": "adjective",
-    "definition": "Fluent or persuasive in speaking or writing.",
-    "example": "Her eloquent letter moved everyone in the room.",
-    "hindi": "प्रभावशाली वक्ता / वाक्पटु"
-  },
-  "ephemeral": {
-    "phonetic": "/ɪˈfem.ər.əl/",
-    "partOfSpeech": "adjective",
-    "definition": "Lasting for a very short time.",
-    "example": "Morning mist over the river is beautifully ephemeral.",
-    "hindi": "क्षणिक / अल्पकालिक"
-  },
-  "fortune": {
-    "phonetic": "/ˈfɔːr.tʃən/",
-    "partOfSpeech": "noun",
-    "definition": "Chance or luck as an external, arbitrary force affecting human affairs; also great wealth.",
-    "example": "Fortune favors the curious and the persistent.",
-    "hindi": "भाग्य / सौभाग्य / धन"
-  },
-  "glimpse": {
-    "phonetic": "/ɡlɪmps/",
-    "partOfSpeech": "noun",
-    "definition": "A momentary or partial view of something.",
-    "example": "From the window, she caught a glimpse of the distant sea.",
-    "hindi": "झलक"
-  },
-  "harmony": {
-    "phonetic": "/ˈhɑːr.mə.ni/",
-    "partOfSpeech": "noun",
-    "definition": "The combination of simultaneously sounded musical notes or elements to produce a pleasing effect; agreement.",
-    "example": "Typography and whitespace work together in harmony.",
-    "hindi": "सामंजस्य / सद्भाव"
-  },
-  "horizon": {
-    "phonetic": "/həˈraɪ.zən/",
-    "partOfSpeech": "noun",
-    "definition": "The line at which the earth's surface and the sky appear to meet.",
-    "example": "Books broaden the horizon of our imagination.",
-    "hindi": "क्षितिज"
-  },
-  "imagination": {
-    "phonetic": "/ɪˌmædʒ.ɪˈneɪ.ʃən/",
-    "partOfSpeech": "noun",
-    "definition": "The faculty or action of forming new ideas, images, or concepts not present to the senses.",
-    "example": "A single sentence can spark an entire world in the imagination.",
-    "hindi": "कल्पनाशक्ति"
-  },
-  "journey": {
-    "phonetic": "/ˈdʒɜːr.ni/",
-    "partOfSpeech": "noun",
-    "definition": "An act of traveling from one place to another, or a process of personal change.",
-    "example": "Every chapter moved the traveler closer to the end of the journey.",
-    "hindi": "यात्रा / सफ़र"
-  },
-  "knowledge": {
-    "phonetic": "/ˈnɒl.ɪdʒ/",
-    "partOfSpeech": "noun",
-    "definition": "Facts, information, and skills acquired through experience or education.",
-    "example": "Knowledge shared freely grows richer with time.",
-    "hindi": "ज्ञान / जानकारी"
-  },
-  "lantern": {
-    "phonetic": "/ˈlæn.tərn/",
-    "partOfSpeech": "noun",
-    "definition": "A lamp with a transparent case protecting the flame or light source.",
-    "example": "He read by the warm glow of a brass lantern.",
-    "hindi": "लालटेन"
-  },
-  "library": {
-    "phonetic": "/ˈlaɪ.brər.i/",
-    "partOfSpeech": "noun",
-    "definition": "A building, room, or digital collection containing books and resources for reading or reference.",
-    "example": "She organized her digital library by author and genre.",
-    "hindi": "पुस्तकालय"
-  },
-  "luminous": {
-    "phonetic": "/ˈluː.mɪ.nəs/",
-    "partOfSpeech": "adjective",
-    "definition": "Full of or shedding steady light; bright or shining.",
-    "example": "A luminous moon hung low above the quiet courtyard.",
-    "hindi": "चमकदार / प्रकाशमान"
-  },
-  "manuscript": {
-    "phonetic": "/ˈmæn.jə.skrɪpt/",
-    "partOfSpeech": "noun",
-    "definition": "A book, document, or piece of music written by hand or typed prior to publication.",
-    "example": "The archivist gently unrolled the centuries-old manuscript.",
-    "hindi": "पांडुलिपि"
-  },
-  "margin": {
-    "phonetic": "/ˈmɑːr.dʒɪn/",
-    "partOfSpeech": "noun",
-    "definition": "The blank space bordering the printed area of a page.",
-    "example": "Readers often jot brief notes in the margin.",
-    "hindi": "हाशिया / किनारा"
-  },
-  "memory": {
-    "phonetic": "/ˈmem.ər.i/",
-    "partOfSpeech": "noun",
-    "definition": "The faculty by which the mind stores and remembers information.",
-    "example": "Highlights help turn fleeting thoughts into lasting memory.",
-    "hindi": "स्मृति / याद"
-  },
-  "narrative": {
-    "phonetic": "/ˈnær.ə.tɪv/",
-    "partOfSpeech": "noun",
-    "definition": "A spoken or written account of connected events; a story.",
-    "example": "The narrative unfolded slowly across three seasons.",
-    "hindi": "कथा / वर्णन"
-  },
-  "patience": {
-    "phonetic": "/ˈpeɪ.ʃəns/",
-    "partOfSpeech": "noun",
-    "definition": "The capacity to accept or tolerate delay, difficulty, or effort without frustration.",
-    "example": "Deep reading requires patience and quiet focus.",
-    "hindi": "धैर्य"
-  },
-  "perspective": {
-    "phonetic": "/pərˈspek.tɪv/",
-    "partOfSpeech": "noun",
-    "definition": "A particular attitude toward or way of regarding something; a point of view.",
-    "example": "History offers perspective on the present moment.",
-    "hindi": "दृष्टिकोण / नज़ऱिया"
-  },
-  "philosophy": {
-    "phonetic": "/fɪˈlɒs.ə.fi/",
-    "partOfSpeech": "noun",
-    "definition": "The study of the fundamental nature of knowledge, reality, and existence.",
-    "example": "He read classical philosophy on Sunday mornings.",
-    "hindi": "दर्शनशास्त्र"
-  },
-  "quiet": {
-    "phonetic": "/ˈkwaɪ.ət/",
-    "partOfSpeech": "adjective",
-    "definition": "Making little or no noise; calm and peaceful.",
-    "example": "A quiet corner and a warm cup of tea make ideal reading weather.",
-    "hindi": "शांत"
-  },
-  "resilience": {
-    "phonetic": "/rɪˈzɪl.jəns/",
-    "partOfSpeech": "noun",
-    "definition": "The capacity to withstand or recover quickly from difficulties.",
-    "example": "The stories celebrated human resilience in hard times.",
-    "hindi": "लचीलापन / सहनशक्ति"
-  },
-  "scholar": {
-    "phonetic": "/ˈskɒl.ər/",
-    "partOfSpeech": "noun",
-    "definition": "A specialist in a particular branch of study; a learned person.",
-    "example": "The scholar compared three translations of the same verse.",
-    "hindi": "विद्वान / शोधकर्ता"
-  },
-  "serene": {
-    "phonetic": "/səˈriːn/",
-    "partOfSpeech": "adjective",
-    "definition": "Calm, peaceful, and untroubled.",
-    "example": "The lake remained serene beneath the twilight sky.",
-    "hindi": "शांत / निर्मल"
-  },
-  "solitude": {
-    "phonetic": "/ˈsɒl.ɪ.tjuːd/",
-    "partOfSpeech": "noun",
-    "definition": "The state or situation of being alone, often peacefully.",
-    "example": "She treasured an hour of solitude with her favorite book.",
-    "hindi": "एकांत"
-  },
-  "story": {
-    "phonetic": "/ˈstɔːr.i/",
-    "partOfSpeech": "noun",
-    "definition": "An account of imaginary or real people and events told for entertainment or insight.",
-    "example": "Every traveler carries a story worth hearing.",
-    "hindi": "कहानी"
-  },
-  "twilight": {
-    "phonetic": "/ˈtwaɪ.laɪt/",
-    "partOfSpeech": "noun",
-    "definition": "The soft glowing light from the sky when the sun is below the horizon.",
-    "example": "They sat on the veranda watching twilight settle over the hills.",
-    "hindi": "संध्या / गोधूलि वेला"
-  },
-  "wander": {
-    "phonetic": "/ˈwɒn.dər/",
-    "partOfSpeech": "verb",
-    "definition": "To walk or move in a leisurely, casual, or aimless way.",
-    "example": "Do not hurry; let your mind wander between the lines.",
-    "hindi": "घूमना / भटकना"
-  },
-  "wisdom": {
-    "phonetic": "/ˈwɪz.dəm/",
-    "partOfSpeech": "noun",
-    "definition": "The quality of having experience, knowledge, and good judgment.",
-    "example": "Wisdom begins with listening carefully and reading widely.",
-    "hindi": "बुद्धिमत्ता / विवेक"
-  }
+  "adventure": { "phonetic": "/ədˈven.tʃər/", "partOfSpeech": "noun", "definition": "An unusual and exciting or daring experience or journey.", "example": "Reading a great book is an adventure of the mind.", "hindi": "रोमांचक अनुभव / साहसिक यात्रा" },
+  "ancient": { "phonetic": "/ˈeɪn.ʃənt/", "partOfSpeech": "adjective", "definition": "Belonging to the very distant past and no longer in existence.", "example": "Ancient libraries preserved wisdom on papyrus scrolls.", "hindi": "प्राचीन / पुराना" },
+  "anxious": { "phonetic": "/ˈæŋk.ʃəs/", "partOfSpeech": "adjective", "definition": "Experiencing worry, unease, or nervousness.", "example": "She felt anxious before opening the letter.", "hindi": "चिंतित / बेचैन" },
+  "architecture": { "phonetic": "/ˈɑːr.kɪ.tek.tʃər/", "partOfSpeech": "noun", "definition": "The art or practice of designing and constructing buildings or complex systems.", "example": "The architecture of the old courtyard kept it cool in summer.", "hindi": "वास्तुकला / संरचना" },
+  "betray": { "phonetic": "/bɪˈtreɪ/", "partOfSpeech": "verb", "definition": "To be disloyal to someone who trusts you.", "example": "He promised never to betray his friend.", "hindi": "धोखा देना" },
+  "blink": { "phonetic": "/blɪŋk/", "partOfSpeech": "verb", "definition": "To shut and open the eyes quickly.", "example": "She blinked in the bright morning sunlight.", "hindi": "पलक झपकाना" },
+  "brave": { "phonetic": "/breɪv/", "partOfSpeech": "adjective", "definition": "Ready to face and endure danger or pain; showing courage.", "example": "It was brave of her to speak the truth.", "hindi": "बहादुर / साहसी" },
+  "breeze": { "phonetic": "/briːz/", "partOfSpeech": "noun", "definition": "A gentle, pleasant wind.", "example": "An evening breeze rustled the pages of her novel.", "hindi": "मृदु हवा / समीर" },
+  "cautious": { "phonetic": "/ˈkɔː.ʃəs/", "partOfSpeech": "adjective", "definition": "Careful to avoid potential problems or dangers.", "example": "Take cautious steps on the wet stairs.", "hindi": "सावधान / सतर्क" },
+  "chapter": { "phonetic": "/ˈtʃæp.tər/", "partOfSpeech": "noun", "definition": "A main division of a book, typically with a number or title.", "example": "He promised to read just one more chapter before sleep.", "hindi": "अध्याय" },
+  "clarity": { "phonetic": "/ˈklær.ə.ti/", "partOfSpeech": "noun", "definition": "The quality of being coherent, intelligible, and easy to perceive.", "example": "She wrote with remarkable clarity and warmth.", "hindi": "स्पष्टता" },
+  "clench": { "phonetic": "/klentʃ/", "partOfSpeech": "verb", "definition": "To close into a tight ball, especially fists or teeth.", "example": "He clenched his fists in determination.", "hindi": "भींचना / कसकर बंद करना" },
+  "companion": { "phonetic": "/kəmˈpæn.jən/", "partOfSpeech": "noun", "definition": "A person or thing with whom one spends time or travels.", "example": "A pocketbook is a quiet companion on long train journeys.", "hindi": "साथी / मित्र" },
+  "compass": { "phonetic": "/ˈkʌm.pəs/", "partOfSpeech": "noun", "definition": "An instrument containing a magnetized pointer showing magnetic north.", "example": "Curiosity served as his compass through unfamiliar lands.", "hindi": "दिशा-सूचक यंत्र" },
+  "concrete": { "phonetic": "/ˈkɒŋ.kriːt/", "partOfSpeech": "noun", "definition": "A hard building material; also specific and definite.", "example": "They stood on the cold concrete floor.", "hindi": "कंक्रीट / ठोस" },
+  "courage": { "phonetic": "/ˈkʌr.ɪdʒ/", "partOfSpeech": "noun", "definition": "The ability to do something that frightens you; bravery.", "example": "Learning a new language takes steady courage.", "hindi": "साहस / हिम्मत" },
+  "courtyard": { "phonetic": "/ˈkɔːrt.jɑːrd/", "partOfSpeech": "noun", "definition": "An unroofed area completely or mostly enclosed by walls or buildings.", "example": "Sunlight filled the quiet courtyard.", "hindi": "आँगन" },
+  "crouch": { "phonetic": "/kraʊtʃ/", "partOfSpeech": "verb", "definition": "To adopt a position where the knees are bent and the upper body is brought forward.", "example": "She crouched behind the low wall.", "hindi": "झुककर बैठना / दुबकना" },
+  "curiosity": { "phonetic": "/ˌkjʊə.riˈɒs.ə.ti/", "partOfSpeech": "noun", "definition": "A strong desire to know or learn something.", "example": "Curiosity drove him to explore every shelf in the attic.", "hindi": "जिज्ञासा" },
+  "dawn": { "phonetic": "/dɔːn/", "partOfSpeech": "noun", "definition": "The first appearance of light in the sky before sunrise.", "example": "They reached the mountain ridge just before dawn.", "hindi": "भोर / सवेरा" },
+  "desperate": { "phonetic": "/ˈdes.pər.ət/", "partOfSpeech": "adjective", "definition": "Feeling or showing a hopeless sense that a situation is very difficult.", "example": "They made a desperate attempt to escape before nightfall.", "hindi": "बेचैन / हताश / बेबस" },
+  "doubt": { "phonetic": "/daʊt/", "partOfSpeech": "noun", "definition": "A feeling of uncertainty or lack of conviction.", "example": "Ask questions whenever you have a doubt.", "hindi": "शक / संदेह" },
+  "echo": { "phonetic": "/ˈek.oʊ/", "partOfSpeech": "noun", "definition": "A sound caused by the reflection of sound waves from a surface.", "example": "Her footsteps made a soft echo in the hallway.", "hindi": "गूँज" },
+  "eloquent": { "phonetic": "/ˈel.ə.kwənt/", "partOfSpeech": "adjective", "definition": "Fluent or persuasive in speaking or writing.", "example": "Her eloquent letter moved everyone in the room.", "hindi": "प्रभावशाली / वाक्पटु" },
+  "ephemeral": { "phonetic": "/ɪˈfem.ər.əl/", "partOfSpeech": "adjective", "definition": "Lasting for a very short time.", "example": "Morning mist over the river is beautifully ephemeral.", "hindi": "क्षणिक / अल्पकालिक" },
+  "escape": { "phonetic": "/ɪˈskeɪp/", "partOfSpeech": "verb", "definition": "To break free from confinement or control.", "example": "Books offer a quiet escape from daily stress.", "hindi": "बचना / भाग निकलना" },
+  "exhausted": { "phonetic": "/ɪɡˈzɔː.stɪd/", "partOfSpeech": "adjective", "definition": "Drained of physical or mental resources; very tired.", "example": "After the long climb, everyone was exhausted.", "hindi": "थका हुआ / निढाल" },
+  "fierce": { "phonetic": "/fɪərs/", "partOfSpeech": "adjective", "definition": "Having or displaying an intense or ferocious aggressiveness.", "example": "A fierce storm swept across the coast.", "hindi": "उग्र / भयंकर / तीव्र" },
+  "forgive": { "phonetic": "/fərˈɡɪv/", "partOfSpeech": "verb", "definition": "To stop feeling angry or resentful toward someone for an offense.", "example": "It takes strength to forgive and move on.", "hindi": "माफ़ करना" },
+  "fortune": { "phonetic": "/ˈfɔːr.tʃən/", "partOfSpeech": "noun", "definition": "Chance or luck affecting human affairs; also great wealth.", "example": "Fortune favors the curious and the persistent.", "hindi": "भाग्य / सौभाग्य / धन" },
+  "fragile": { "phonetic": "/ˈfrædʒ.aɪl/", "partOfSpeech": "adjective", "definition": "Easily broken or damaged; delicate.", "example": "Carry the fragile glass box with both hands.", "hindi": "नाज़ुक / कमज़ोर" },
+  "frown": { "phonetic": "/fraʊn/", "partOfSpeech": "verb", "definition": "To furrow one's brows in disapproval, displeasure, or concentration.", "example": "He frowned while reading the confusing sentence.", "hindi": "त्योरी चढ़ाना / भौं सिकोड़ना" },
+  "furious": { "phonetic": "/ˈfjʊə.ri.əs/", "partOfSpeech": "adjective", "definition": "Extremely angry.", "example": "She was furious at the unfair decision.", "hindi": "अत्यंत क्रोधित / आगबबूला" },
+  "gasp": { "phonetic": "/ɡæsp/", "partOfSpeech": "verb", "definition": "To catch one's breath with an open mouth from surprise or shock.", "example": "The crowd gasped as the door swung open.", "hindi": "हांफना / चौंककर साँस लेना" },
+  "glance": { "phonetic": "/ɡlɑːns/", "partOfSpeech": "verb", "definition": "To take a brief or hurried look.", "example": "She glanced at the clock and hurried out.", "hindi": "सरसरी निगाह डालना / झलक देखना" },
+  "glimpse": { "phonetic": "/ɡlɪmps/", "partOfSpeech": "noun", "definition": "A momentary or partial view of something.", "example": "From the window, she caught a glimpse of the distant sea.", "hindi": "झलक" },
+  "grin": { "phonetic": "/ɡrɪn/", "partOfSpeech": "verb", "definition": "To smile broadly.", "example": "He grinned when he solved the puzzle.", "hindi": "चौड़ी मुस्कान देना" },
+  "harmony": { "phonetic": "/ˈhɑːr.mə.ni/", "partOfSpeech": "noun", "definition": "The pleasing combination of elements; peaceful agreement.", "example": "Typography and whitespace work together in harmony.", "hindi": "सामंजस्य / सद्भाव" },
+  "heroine": { "phonetic": "/ˈher.oʊ.ɪn/", "partOfSpeech": "noun", "definition": "The chief female character in a story, or a woman admired for courage.", "example": "The heroine refused to surrender.", "hindi": "नायिका / वीरांगना" },
+  "hollow": { "phonetic": "/ˈhɒl.oʊ/", "partOfSpeech": "adjective", "definition": "Having a hole or empty space inside.", "example": "The wind whistled through the hollow trunk.", "hindi": "खोखला / खाली" },
+  "horizon": { "phonetic": "/həˈraɪ.zən/", "partOfSpeech": "noun", "definition": "The line at which the earth's surface and the sky appear to meet.", "example": "Books broaden the horizon of our imagination.", "hindi": "क्षितिज" },
+  "imagination": { "phonetic": "/ɪˌmædʒ.ɪˈneɪ.ʃən/", "partOfSpeech": "noun", "definition": "The ability to form new ideas or mental images.", "example": "A single sentence can spark an entire world in the imagination.", "hindi": "कल्पनाशक्ति" },
+  "journey": { "phonetic": "/ˈdʒɜːr.ni/", "partOfSpeech": "noun", "definition": "An act of traveling from one place to another.", "example": "Every chapter moved the traveler closer to the end of the journey.", "hindi": "यात्रा / सफ़र" },
+  "knowledge": { "phonetic": "/ˈnɒl.ɪdʒ/", "partOfSpeech": "noun", "definition": "Facts, information, and skills acquired through experience or education.", "example": "Knowledge shared freely grows richer with time.", "hindi": "ज्ञान / जानकारी" },
+  "lantern": { "phonetic": "/ˈlæn.tərn/", "partOfSpeech": "noun", "definition": "A lamp with a transparent case protecting the flame or light source.", "example": "He read by the warm glow of a brass lantern.", "hindi": "लालटेन" },
+  "library": { "phonetic": "/ˈlaɪ.brər.i/", "partOfSpeech": "noun", "definition": "A collection of books and resources for reading or reference.", "example": "She organized her digital library by author and genre.", "hindi": "पुस्तकालय" },
+  "luminous": { "phonetic": "/ˈluː.mɪ.nəs/", "partOfSpeech": "adjective", "definition": "Full of or shedding steady light; bright or shining.", "example": "A luminous moon hung low above the quiet courtyard.", "hindi": "चमकदार / प्रकाशमान" },
+  "manuscript": { "phonetic": "/ˈmæn.jə.skrɪpt/", "partOfSpeech": "noun", "definition": "A book or document written by hand or typed prior to publication.", "example": "The archivist gently unrolled the centuries-old manuscript.", "hindi": "पांडुलिपि" },
+  "margin": { "phonetic": "/ˈmɑːr.dʒɪn/", "partOfSpeech": "noun", "definition": "The blank space bordering the printed area of a page.", "example": "Readers often jot brief notes in the margin.", "hindi": "हाशिया / किनारा" },
+  "memory": { "phonetic": "/ˈmem.ər.i/", "partOfSpeech": "noun", "definition": "The faculty by which the mind stores and remembers information.", "example": "Highlights help turn fleeting thoughts into lasting memory.", "hindi": "स्मृति / याद" },
+  "mournful": { "phonetic": "/ˈmɔːrn.fəl/", "partOfSpeech": "adjective", "definition": "Feeling, expressing, or inducing sadness or grief.", "example": "A mournful horn echoed across the valley.", "hindi": "उदास / शोकपूर्ण" },
+  "murmur": { "phonetic": "/ˈmɜːr.mər/", "partOfSpeech": "verb", "definition": "To say something in a low, soft, or indistinct voice.", "example": "He murmured a quick thank you before leaving.", "hindi": "बड़बड़ाना / धीमी आवाज़ में बोलना" },
+  "narrative": { "phonetic": "/ˈnær.ə.tɪv/", "partOfSpeech": "noun", "definition": "A spoken or written account of connected events; a story.", "example": "The narrative unfolded slowly across three seasons.", "hindi": "कथा / वर्णन" },
+  "patience": { "phonetic": "/ˈpeɪ.ʃəns/", "partOfSpeech": "noun", "definition": "The capacity to accept delay or effort without frustration.", "example": "Deep reading requires patience and quiet focus.", "hindi": "धैर्य" },
+  "perspective": { "phonetic": "/pərˈspek.tɪv/", "partOfSpeech": "noun", "definition": "A particular attitude or point of view.", "example": "History offers perspective on the present moment.", "hindi": "दृष्टिकोण / नज़रिया" },
+  "philosophy": { "phonetic": "/fɪˈlɒs.ə.fi/", "partOfSpeech": "noun", "definition": "The study of the fundamental nature of knowledge, reality, and existence.", "example": "He read classical philosophy on Sunday mornings.", "hindi": "दर्शनशास्त्र" },
+  "promise": { "phonetic": "/ˈprɒm.ɪs/", "partOfSpeech": "noun", "definition": "A declaration that one will do or refrain from doing something.", "example": "She kept her promise to read ten pages every night.", "hindi": "वादा / प्रतिज्ञा" },
+  "quiet": { "phonetic": "/ˈkwaɪ.ət/", "partOfSpeech": "adjective", "definition": "Making little or no noise; calm and peaceful.", "example": "A quiet corner and a warm cup of tea make ideal reading weather.", "hindi": "शांत" },
+  "reluctant": { "phonetic": "/rɪˈlʌk.tənt/", "partOfSpeech": "adjective", "definition": "Unwilling and hesitant; disinclined.", "example": "He was reluctant to leave the warm library.", "hindi": "अनिच्छुक / हिचकिचाने वाला" },
+  "rescue": { "phonetic": "/ˈres.kjuː/", "partOfSpeech": "verb", "definition": "To save someone from a dangerous or difficult situation.", "example": "The boat arrived in time to rescue the stranded hikers.", "hindi": "बचाना" },
+  "resilience": { "phonetic": "/rɪˈzɪl.jəns/", "partOfSpeech": "noun", "definition": "The capacity to withstand or recover quickly from difficulties.", "example": "The stories celebrated human resilience in hard times.", "hindi": "लचीलापन / सहनशक्ति" },
+  "scholar": { "phonetic": "/ˈskɒl.ər/", "partOfSpeech": "noun", "definition": "A learned person or specialist in a branch of study.", "example": "The scholar compared three translations of the same verse.", "hindi": "विद्वान / शोधकर्ता" },
+  "secret": { "phonetic": "/ˈsiː.krət/", "partOfSpeech": "noun", "definition": "Something kept hidden or unknown to others.", "example": "The old journal held a forgotten family secret.", "hindi": "राज़ / रहस्य" },
+  "serene": { "phonetic": "/səˈriːn/", "partOfSpeech": "adjective", "definition": "Calm, peaceful, and untroubled.", "example": "The lake remained serene beneath the twilight sky.", "hindi": "शांत / निर्मल" },
+  "shadow": { "phonetic": "/ˈʃæd.oʊ/", "partOfSpeech": "noun", "definition": "A dark area or shape produced by a body coming between light and a surface.", "example": "Long shadows stretched across the street at dusk.", "hindi": "परछाई / छाया" },
+  "shatter": { "phonetic": "/ˈʃæt.ər/", "partOfSpeech": "verb", "definition": "To break suddenly into many small pieces.", "example": "The cup shattered when it hit the tile floor.", "hindi": "चकनाचूर होना / बिखर जाना" },
+  "shiver": { "phonetic": "/ˈʃɪv.ər/", "partOfSpeech": "verb", "definition": "To shake slightly because of cold, fear, or excitement.", "example": "She shivered in the crisp winter breeze.", "hindi": "कांपना / सिहरना" },
+  "sigh": { "phonetic": "/saɪ/", "partOfSpeech": "verb", "definition": "To emit a long, deep audible breath expressing relief or sadness.", "example": "He sighed with relief after finishing the exam.", "hindi": "आह भरना / गहरी साँस छोड़ना" },
+  "silence": { "phonetic": "/ˈsaɪ.ləns/", "partOfSpeech": "noun", "definition": "Complete absence of sound.", "example": "A peaceful silence settled over the room.", "hindi": "खामोशी / सन्नाटा" },
+  "solitude": { "phonetic": "/ˈsɒl.ɪ.tjuːd/", "partOfSpeech": "noun", "definition": "The state or situation of being alone, often peacefully.", "example": "She treasured an hour of solitude with her favorite book.", "hindi": "एकांत" },
+  "stare": { "phonetic": "/steər/", "partOfSpeech": "verb", "definition": "To look fixedly or vacantly at someone or something.", "example": "He stared at the glowing stars for an hour.", "hindi": "घूरना / टकटकी लगाकर देखना" },
+  "story": { "phonetic": "/ˈstɔːr.i/", "partOfSpeech": "noun", "definition": "An account of imaginary or real people and events.", "example": "Every traveler carries a story worth hearing.", "hindi": "कहानी" },
+  "struggle": { "phonetic": "/ˈstrʌɡ.əl/", "partOfSpeech": "verb", "definition": "To make forceful efforts to get free or achieve something difficult.", "example": "Every beginner struggles before gaining fluency.", "hindi": "संघर्ष करना / जूझना" },
+  "stubborn": { "phonetic": "/ˈstʌb.ərn/", "partOfSpeech": "adjective", "definition": "Determined not to change one's attitude or position.", "example": "He was stubborn about finishing the chapter before midnight.", "hindi": "ज़िद्दी / हठी" },
+  "stumble": { "phonetic": "/ˈstʌm.bəl/", "partOfSpeech": "verb", "definition": "To trip or momentarily lose one's balance.", "example": "She stumbled over a loose stone on the path.", "hindi": "ठोकर खाना / लड़खड़ाना" },
+  "survive": { "phonetic": "/sərˈvaɪv/", "partOfSpeech": "verb", "definition": "To continue to live or exist despite danger or hardship.", "example": "Good ideas survive across generations.", "hindi": "जीवित रहना / बच जाना" },
+  "tremble": { "phonetic": "/ˈtrem.bəl/", "partOfSpeech": "verb", "definition": "To shake involuntarily from fear, cold, or excitement.", "example": "Her hands trembled slightly as she opened the envelope.", "hindi": "कांपना / थरथराना" },
+  "trust": { "phonetic": "/trʌst/", "partOfSpeech": "noun", "definition": "Firm belief in the reliability or truth of someone or something.", "example": "Trust takes years to build and moments to lose.", "hindi": "भरोसा / विश्वास" },
+  "twilight": { "phonetic": "/ˈtwaɪ.laɪt/", "partOfSpeech": "noun", "definition": "The soft glowing light when the sun is below the horizon.", "example": "They sat on the veranda watching twilight settle over the hills.", "hindi": "संध्या / गोधूलि वेला" },
+  "twisted": { "phonetic": "/ˈtwɪs.tɪd/", "partOfSpeech": "adjective", "definition": "Forced out of its natural shape; bent, coiled, or tense.", "example": "His stomach twisted with nervousness.", "hindi": "मरोड़ा हुआ / ऐंठा हुआ" },
+  "wander": { "phonetic": "/ˈwɒn.dər/", "partOfSpeech": "verb", "definition": "To walk or move in a leisurely, casual, or aimless way.", "example": "Do not hurry; let your mind wander between the lines.", "hindi": "घूमना / भटकना" },
+  "whisper": { "phonetic": "/ˈwɪs.pər/", "partOfSpeech": "verb", "definition": "To speak very softly using one's breath.", "example": "She whispered the secret so nobody else could hear.", "hindi": "फुसफुसाना / धीरे से बोलना" },
+  "wisdom": { "phonetic": "/ˈwɪz.dəm/", "partOfSpeech": "noun", "definition": "The quality of having experience, knowledge, and good judgment.", "example": "Wisdom begins with listening carefully and reading widely.", "hindi": "बुद्धिमत्ता / विवेक" }
 }

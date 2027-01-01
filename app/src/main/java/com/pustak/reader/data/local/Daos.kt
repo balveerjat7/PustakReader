@@ -122,8 +122,23 @@ interface VocabDao {
     @Query("SELECT * FROM vocabulary ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<VocabEntryEntity>>
 
+    @Query("SELECT * FROM vocabulary WHERE LOWER(word) = LOWER(:word) LIMIT 1")
+    suspend fun findByWord(word: String): VocabEntryEntity?
+
+    @Query("SELECT COUNT(*) FROM vocabulary WHERE masteryLevel >= 3")
+    fun observeMasteredCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM vocabulary")
+    fun observeTotalCount(): Flow<Int>
+
+    @Query("UPDATE vocabulary SET lookupCount = lookupCount + 1 WHERE LOWER(word) = LOWER(:word)")
+    suspend fun incrementLookupCount(word: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entry: VocabEntryEntity): Long
+
+    @Update
+    suspend fun update(entry: VocabEntryEntity)
 
     @Delete
     suspend fun delete(entry: VocabEntryEntity)

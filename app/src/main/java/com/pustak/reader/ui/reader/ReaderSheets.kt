@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -54,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -84,9 +86,11 @@ import com.pustak.reader.data.dictionary.DictionaryResult
 import com.pustak.reader.data.dictionary.ExternalDictionaryLauncher
 import com.pustak.reader.data.dictionary.SUPPORTED_TRANSLATION_LANGUAGES
 import com.pustak.reader.data.dictionary.WikipediaResult
+import com.pustak.reader.data.learning.EnglishHelper
 import com.pustak.reader.data.local.BookmarkEntity
 import com.pustak.reader.data.local.HighlightEntity
 import com.pustak.reader.data.prefs.CustomExternalDict
+import com.pustak.reader.data.prefs.LearnerLevel
 import com.pustak.reader.data.prefs.ReaderFontFamily
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.data.prefs.ReaderThemeMode
@@ -105,7 +109,12 @@ fun ReaderSettingsSheet(
     onFontFamilyChange: (ReaderFontFamily) -> Unit,
     onLineSpacingChange: (Float) -> Unit,
     onMarginChange: (Int) -> Unit,
-    onRendererModeChange: ((Boolean) -> Unit)? = null
+    onRendererModeChange: ((Boolean) -> Unit)? = null,
+    onBionicReadingChange: ((Boolean) -> Unit)? = null,
+    onReadingRulerChange: ((Boolean) -> Unit)? = null,
+    onInlineHindiHintsChange: ((Boolean) -> Unit)? = null,
+    onLearnerLevelChange: ((LearnerLevel) -> Unit)? = null,
+    onVolumeTurnPageChange: ((Boolean) -> Unit)? = null
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -114,6 +123,7 @@ fun ReaderSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
@@ -285,8 +295,97 @@ fun ReaderSettingsSheet(
                         )
                     }
                 }
+
+                if (onBionicReadingChange != null || onReadingRulerChange != null || onInlineHindiHintsChange != null) {
+                    Spacer(Modifier.height(16.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "English Learning & Focus",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+
+                    onBionicReadingChange?.let { cb ->
+                        SettingSwitchRow(
+                            title = "Bionic Reading",
+                            subtitle = "Bold word starts for faster reading focus",
+                            checked = settings.bionicReadingEnabled,
+                            onCheckedChange = cb
+                        )
+                    }
+                    onReadingRulerChange?.let { cb ->
+                        SettingSwitchRow(
+                            title = "Reading Ruler",
+                            subtitle = "Subtle focus band to guide your eyes",
+                            checked = settings.readingRulerEnabled,
+                            onCheckedChange = cb
+                        )
+                    }
+                    onInlineHindiHintsChange?.let { cb ->
+                        SettingSwitchRow(
+                            title = "Inline Hindi Hints",
+                            subtitle = "Show small Hindi meanings next to hard words",
+                            checked = settings.inlineHindiHintsEnabled,
+                            onCheckedChange = cb
+                        )
+                    }
+                    onVolumeTurnPageChange?.let { cb ->
+                        SettingSwitchRow(
+                            title = "Volume Buttons Turn Page",
+                            subtitle = "Use volume up/down to change chapter/page",
+                            checked = settings.volumeButtonsTurnPage,
+                            onCheckedChange = cb
+                        )
+                    }
+                    onLearnerLevelChange?.let { cb ->
+                        Spacer(Modifier.height(8.dp))
+                        Text("English Level", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LearnerLevel.entries.forEach { lvl ->
+                                FilterChip(
+                                    selected = settings.learnerLevel == lvl,
+                                    onClick = { cb(lvl) },
+                                    label = { Text(lvl.label) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -697,8 +796,15 @@ fun WordActionSheet(
             Spacer(Modifier.height(12.dp))
 
             when (selectedTab) {
-                // TAB 0: DICTIONARY + EXTERNAL DICTIONARY
+                // TAB 0: DICTIONARY + PRONUNCIATION + VERB FORMS + IDIOMS + ROOTS + EXTERNAL DICT
                 0 -> {
+                    val tts = rememberTtsController()
+                    val idiomMatch = remember(lookupWord, initialText) {
+                        EnglishHelper.detectIdiom(lookupWord) ?: EnglishHelper.detectIdiom(initialText)
+                    }
+                    val verbForms = remember(lookupWord) { EnglishHelper.lookupVerbForms(lookupWord) }
+                    val rootParts = remember(lookupWord) { EnglishHelper.analyzeRoots(lookupWord) }
+
                     OutlinedTextField(
                         value = lookupWord,
                         onValueChange = { lookupWord = it },
@@ -706,6 +812,21 @@ fun WordActionSheet(
                         label = { Text("Word to define") },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (lookupWord.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = { tts.speakWord(lookupWord, slow = true) }
+                                    ) { Text("0.6×", fontSize = 11.sp) }
+                                    IconButton(onClick = { tts.speakWord(lookupWord, slow = false) }) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = "Pronounce"
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         shape = RoundedCornerShape(12.dp)
                     )
 
@@ -723,6 +844,84 @@ fun WordActionSheet(
                                     onClick = { lookupWord = w },
                                     label = { Text(w) }
                                 )
+                            }
+                        }
+                    }
+
+                    // Auto-detected Idiom / Phrasal Verb helper
+                    if (idiomMatch != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "Idiom / Phrase: \"${idiomMatch.phrase}\"",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(idiomMatch.meaning, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = "Hindi: ${idiomMatch.hindi}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    // Irregular Verb Forms (V1 -> V2 -> V3)
+                    if (verbForms != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Verb Forms: ${verbForms.display()}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = verbForms.hindi,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    // Prefix / Root / Suffix breakdown
+                    if (rootParts.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rootParts.forEach { rp ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${rp.part} (${rp.hint})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }

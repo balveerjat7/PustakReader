@@ -35,11 +35,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -84,10 +91,13 @@ import com.pustak.reader.data.book.BlockType
 import com.pustak.reader.data.book.ContentBlock
 import com.pustak.reader.data.book.EpubBookMetadata
 import com.pustak.reader.data.book.EpubParser
+import com.pustak.reader.data.dictionary.DictionaryResult
+import com.pustak.reader.data.learning.EnglishHelper
 import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.local.BookmarkEntity
 import com.pustak.reader.data.local.HighlightEntity
 import com.pustak.reader.data.local.VocabEntryEntity
+import com.pustak.reader.data.prefs.LearnerLevel
 import com.pustak.reader.data.prefs.ReaderFontFamily
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.ui.stats.TrackReadingSession
@@ -96,6 +106,7 @@ import com.pustak.reader.ui.theme.toPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 
 @Composable
@@ -122,10 +133,15 @@ fun EpubReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
     var showAnnotationsSheet by remember { mutableStateOf(false) }
+    var showKeywordsSheet by remember { mutableStateOf(false) }
+    var showReadAloudBar by remember { mutableStateOf(false) }
+    var offlineDictMap by remember { mutableStateOf<Map<String, DictionaryResult>>(emptyMap()) }
     var actionTargetText by remember { mutableStateOf<String?>(null) }
     var actionTargetWord by remember { mutableStateOf("") }
     var actionTargetBlockIndex by remember { mutableIntStateOf(0) }
     var webSelectionText by remember { mutableStateOf("") }
+
+    val tts = rememberTtsController()
 
     // Keep screen awake and match system bar icon contrast to the active reading theme
     KeepScreenOn()
@@ -137,6 +153,10 @@ fun EpubReaderScreen(
         currentUnit = currentChapterIndex,
         statsDao = app.database.readingStatsDao()
     )
+
+    LaunchedEffect(Unit) {
+        offlineDictMap = app.dictionaryRepository.getOfflineDictionaryMap()
+    }
 
     val listState = rememberLazyListState()
 
@@ -163,6 +183,7 @@ fun EpubReaderScreen(
     LaunchedEffect(metadata, currentChapterIndex) {
         val meta = metadata ?: return@LaunchedEffect
         val chapter = meta.chapters.getOrNull(currentChapterIndex) ?: return@LaunchedEffect
+        tts.stop()
         val blocks = withContext(Dispatchers.IO) {
             EpubParser.loadChapterBlocks(File(book.filePath), chapter.href)
         }
@@ -177,6 +198,35 @@ fun EpubReaderScreen(
             scrollFraction = 0f,
             progressPercent = pct
         )
+    }
+
+    val chapterPlainText = remember(chapterBlocks) {
+        chapterBlocks.joinToString("\n") { it.text }
+    }
+    val chapterDifficulty = remember(chapterPlainText) {
+        EnglishHelper.estimateDifficulty(chapterPlainText)
+    }
+    val chapterKeywords = remember(chapterPlainText, offlineDictMap) {
+        if (offlineDictMap.isEmpty()) emptyList()
+        else EnglishHelper.extractPreReadKeywords(chapterPlainText, offlineDictMap, limit = 10)
+    }
+    val chapterSentences = remember(chapterPlainText) {
+        EnglishHelper.splitIntoSentences(chapterPlainText)
+    }
+    val hindiHintsJson = remember(offlineDictMap, settings.learnerLevel) {
+        val minLen = when (settings.learnerLevel) {
+            LearnerLevel.BEGINNER -> 5
+            LearnerLevel.INTERMEDIATE -> 7
+            LearnerLevel.ADVANCED -> 9
+        }
+        val obj = JSONObject()
+        offlineDictMap.forEach { (key, result) ->
+            if (key.length >= minLen && result.hindiMeaning.isNotBlank()) {
+                val shortHindi = result.hindiMeaning.substringBefore('/').substringBefore(',').trim()
+                if (shortHindi.isNotBlank()) obj.put(key.lowercase(), shortHindi)
+            }
+        }
+        obj.toString()
     }
 
     val currentChapterTitle = metadata?.chapters?.getOrNull(currentChapterIndex)?.title ?: book.title
@@ -219,6 +269,7 @@ fun EpubReaderScreen(
                     chapters = meta.chapters,
                     settings = settings,
                     initialScrollFraction = if (currentChapterIndex == book.currentUnit) book.currentScrollFraction else 0f,
+                    hindiHintsJson = hindiHintsJson,
                     onScrollProgressChanged = { frac ->
                         scope.launch {
                             val pct = (((currentChapterIndex + frac) / totalChapters.coerceAtLeast(1)) * 100f)
@@ -356,6 +407,7 @@ fun EpubReaderScreen(
                                 fontStyle = FontStyle.Italic,
                                 fontSize = settings.fontSizeSp.sp,
                                 lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
+                                bionicEnabled = settings.bionicReadingEnabled,
                                 modifier = baseModifier
                                     .drawBehind {
                                         drawLine(
@@ -377,6 +429,7 @@ fun EpubReaderScreen(
                             fontFamily = fontFamily,
                             fontSize = settings.fontSizeSp.sp,
                             lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
+                            bionicEnabled = settings.bionicReadingEnabled,
                             modifier = baseModifier.padding(start = 8.dp),
                             onTap = onParagraphTap,
                             onSelectionComplete = onSelectionComplete
@@ -389,6 +442,7 @@ fun EpubReaderScreen(
                                 fontFamily = fontFamily,
                                 fontSize = settings.fontSizeSp.sp,
                                 lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
+                                bionicEnabled = settings.bionicReadingEnabled,
                                 onTap = onParagraphTap,
                                 onSelectionComplete = onSelectionComplete
                             )
@@ -435,6 +489,17 @@ fun EpubReaderScreen(
             }
         }
 
+        // Reading Ruler focus band (non-interactive translucent guide)
+        if (settings.readingRulerEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .align(Alignment.Center)
+                    .background(palette.accent.copy(alpha = if (palette.isDark) 0.14f else 0.11f))
+            )
+        }
+
         // Top Floating Reader Toolbar
         AnimatedVisibility(
             visible = showChrome,
@@ -451,17 +516,17 @@ fun EpubReaderScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .padding(horizontal = 2.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.text)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
                         Text(
                             text = book.title,
                             color = palette.text,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -474,12 +539,38 @@ fun EpubReaderScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    // Pre-Read Key Words & Difficulty
+                    IconButton(onClick = { showKeywordsSheet = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.School, contentDescription = "Chapter Key Words", tint = palette.text, modifier = Modifier.size(20.dp))
+                    }
+                    // Read Aloud / Shadowing Bar Toggle
+                    IconButton(
+                        onClick = {
+                            showReadAloudBar = !showReadAloudBar
+                            if (showReadAloudBar && !tts.isPlaying && chapterSentences.isNotEmpty()) {
+                                tts.startReadAloud(chapterSentences, rate = settings.ttsRate)
+                            } else if (!showReadAloudBar) {
+                                tts.pause()
+                            }
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Read Aloud",
+                            tint = if (showReadAloudBar || tts.isPlaying) palette.accent else palette.text,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     // Quick Dictionary / Translate
-                    IconButton(onClick = {
-                        actionTargetWord = ""
-                        actionTargetText = ""
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Dictionary & Translate", tint = palette.text)
+                    IconButton(
+                        onClick = {
+                            actionTargetWord = ""
+                            actionTargetText = ""
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Dictionary & Translate", tint = palette.text, modifier = Modifier.size(20.dp))
                     }
                     // Bookmark Toggle
                     IconButton(
@@ -501,31 +592,33 @@ fun EpubReaderScreen(
                                     Toast.makeText(context, "Chapter bookmarked", Toast.LENGTH_SHORT).show()
                                 }
                             }
-                        }
+                        },
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = if (isCurrentBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = "Toggle Bookmark",
-                            tint = if (isCurrentBookmarked) palette.accent else palette.text
+                            tint = if (isCurrentBookmarked) palette.accent else palette.text,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     // TOC
-                    IconButton(onClick = { showTocSheet = true }) {
-                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Table of Contents", tint = palette.text)
+                    IconButton(onClick = { showTocSheet = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Table of Contents", tint = palette.text, modifier = Modifier.size(20.dp))
                     }
                     // Annotations
-                    IconButton(onClick = { showAnnotationsSheet = true }) {
-                        Icon(Icons.Default.Bookmarks, contentDescription = "Bookmarks & Highlights", tint = palette.text)
+                    IconButton(onClick = { showAnnotationsSheet = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Bookmarks, contentDescription = "Bookmarks & Highlights", tint = palette.text, modifier = Modifier.size(20.dp))
                     }
                     // Font & Theme Settings
-                    IconButton(onClick = { showSettingsSheet = true }) {
-                        Icon(Icons.Default.FormatSize, contentDescription = "Appearance & Font Size", tint = palette.text)
+                    IconButton(onClick = { showSettingsSheet = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.FormatSize, contentDescription = "Appearance & Learning", tint = palette.text, modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
 
-        // Bottom stack: floating Lookup pill ALWAYS sits cleanly above the progress toolbar
+        // Bottom stack: floating Lookup pill & Read Aloud bar ALWAYS sit cleanly above the progress toolbar
         Column(
             modifier = Modifier.align(Alignment.BottomCenter),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -536,8 +629,8 @@ fun EpubReaderScreen(
                     color = palette.accent,
                     shadowElevation = 6.dp,
                     modifier = Modifier
-                        .then(if (!showChrome) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(bottom = if (showChrome) 10.dp else 18.dp)
+                        .then(if (!showChrome && !showReadAloudBar) Modifier.navigationBarsPadding() else Modifier)
+                        .padding(bottom = if (showChrome || showReadAloudBar) 10.dp else 18.dp)
                         .clickable {
                             val picked = webSelectionText.trim()
                             actionTargetBlockIndex = 0
@@ -553,6 +646,110 @@ fun EpubReaderScreen(
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                     )
+                }
+            }
+
+            // Read Aloud & Shadowing Mini-Bar
+            AnimatedVisibility(
+                visible = showReadAloudBar,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.surface.copy(alpha = 0.98f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .then(if (!showChrome) Modifier.navigationBarsPadding() else Modifier)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            text = tts.currentSentenceText.ifBlank { "Tap Play to listen to this chapter sentence-by-sentence" },
+                            color = palette.text,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { tts.prevSentence() }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous sentence", tint = palette.text)
+                                }
+                                IconButton(
+                                    onClick = { tts.togglePlayPause(chapterSentences) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (tts.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = if (tts.isPlaying) "Pause" else "Play",
+                                        tint = palette.accent
+                                    )
+                                }
+                                IconButton(onClick = { tts.nextSentence() }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.SkipNext, contentDescription = "Next sentence", tint = palette.text)
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (tts.shadowingMode) palette.accent.copy(alpha = 0.22f) else palette.divider.copy(alpha = 0.4f),
+                                    modifier = Modifier.clickable {
+                                        tts.shadowingMode = !tts.shadowingMode
+                                        val tip = if (tts.shadowingMode) "Shadowing ON: 2.5s pause to repeat aloud" else "Shadowing OFF"
+                                        Toast.makeText(context, tip, Toast.LENGTH_SHORT).show()
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (tts.shadowingMode) "Shadow ON" else "Shadow",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (tts.shadowingMode) palette.accent else palette.text,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = palette.divider.copy(alpha = 0.4f),
+                                    modifier = Modifier.clickable {
+                                        val nextRate = when {
+                                            tts.speechRate < 0.8f -> 0.9f
+                                            tts.speechRate < 1.0f -> 1.1f
+                                            else -> 0.7f
+                                        }
+                                        tts.updateRate(nextRate)
+                                        scope.launch { app.preferences.setTtsRate(nextRate) }
+                                    }
+                                ) {
+                                    Text(
+                                        text = "${"%.1f".format(tts.speechRate)}×",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.text,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        tts.stop()
+                                        showReadAloudBar = false
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close Read Aloud", tint = palette.mutedText, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -578,7 +775,7 @@ fun EpubReaderScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Chapter ${currentChapterIndex + 1} / $totalChapters",
+                                text = "Chapter ${currentChapterIndex + 1} / $totalChapters • $chapterDifficulty",
                                 color = palette.mutedText,
                                 fontSize = 12.sp
                             )
@@ -615,7 +812,52 @@ fun EpubReaderScreen(
             onRendererModeChange = { useWeb ->
                 webSelectionText = ""
                 scope.launch { app.preferences.setUseWebViewEpubRenderer(useWeb) }
+            },
+            onBionicReadingChange = { enabled ->
+                scope.launch { app.preferences.setBionicReadingEnabled(enabled) }
+            },
+            onReadingRulerChange = { enabled ->
+                scope.launch { app.preferences.setReadingRulerEnabled(enabled) }
+            },
+            onInlineHindiHintsChange = { enabled ->
+                scope.launch { app.preferences.setInlineHindiHintsEnabled(enabled) }
+            },
+            onLearnerLevelChange = { level ->
+                scope.launch { app.preferences.setLearnerLevel(level) }
+            },
+            onVolumeTurnPageChange = { enabled ->
+                scope.launch { app.preferences.setVolumeButtonsTurnPage(enabled) }
             }
+        )
+    }
+
+    if (showKeywordsSheet) {
+        PreReadKeywordsSheet(
+            chapterTitle = currentChapterTitle,
+            difficulty = chapterDifficulty,
+            keywords = chapterKeywords,
+            onPronounce = { word -> tts.speakWord(word, slow = false) },
+            onSaveWord = { result ->
+                scope.launch {
+                    val existing = app.database.vocabDao().findByWord(result.word)
+                    if (existing != null) {
+                        app.database.vocabDao().incrementLookupCount(result.word)
+                    } else {
+                        app.database.vocabDao().insert(
+                            VocabEntryEntity(
+                                word = result.word,
+                                phonetic = result.phonetic,
+                                partOfSpeech = result.partOfSpeech,
+                                definition = result.definition,
+                                hindiMeaning = result.hindiMeaning,
+                                sourceBookTitle = book.title,
+                                contextSentence = result.example
+                            )
+                        )
+                    }
+                }
+            },
+            onDismiss = { showKeywordsSheet = false }
         )
     }
 
@@ -657,16 +899,22 @@ fun EpubReaderScreen(
             },
             onSaveVocabulary = { result ->
                 scope.launch {
-                    app.database.vocabDao().insert(
-                        VocabEntryEntity(
-                            word = result.word,
-                            phonetic = result.phonetic,
-                            partOfSpeech = result.partOfSpeech,
-                            definition = result.definition,
-                            hindiMeaning = result.hindiMeaning,
-                            sourceBookTitle = book.title
+                    val existing = app.database.vocabDao().findByWord(result.word)
+                    if (existing != null) {
+                        app.database.vocabDao().incrementLookupCount(result.word)
+                    } else {
+                        app.database.vocabDao().insert(
+                            VocabEntryEntity(
+                                word = result.word,
+                                phonetic = result.phonetic,
+                                partOfSpeech = result.partOfSpeech,
+                                definition = result.definition,
+                                hindiMeaning = result.hindiMeaning,
+                                sourceBookTitle = book.title,
+                                contextSentence = text.take(200)
+                            )
                         )
-                    )
+                    }
                 }
             },
             onSaveHighlight = { selectedText, colorHex, note ->
@@ -712,6 +960,7 @@ private fun WordSelectableText(
     modifier: Modifier = Modifier,
     fontWeight: FontWeight = FontWeight.Normal,
     fontStyle: FontStyle = FontStyle.Normal,
+    bionicEnabled: Boolean = false,
     onTap: () -> Unit,
     onSelectionComplete: (String) -> Unit
 ) {
@@ -720,21 +969,17 @@ private fun WordSelectableText(
     var anchorRange by remember(text) { mutableStateOf<IntRange?>(null) }
     var selectedRange by remember(text) { mutableStateOf<IntRange?>(null) }
 
-    val annotated = remember(text, selectedRange, selectionColor) {
+    val annotated = remember(text, selectedRange, selectionColor, bionicEnabled) {
+        val base = formatBionicText(text, enabled = bionicEnabled)
         val range = selectedRange
         if (range == null || text.isEmpty()) {
-            buildAnnotatedString { append(text) }
+            base
         } else {
             val safeStart = range.first.coerceIn(0, text.lastIndex)
             val safeEnd = (range.last + 1).coerceIn(safeStart, text.length)
             buildAnnotatedString {
-                append(text.substring(0, safeStart))
-                withStyle(SpanStyle(background = selectionColor)) {
-                    append(text.substring(safeStart, safeEnd))
-                }
-                if (safeEnd < text.length) {
-                    append(text.substring(safeEnd))
-                }
+                append(base)
+                addStyle(SpanStyle(background = selectionColor), safeStart, safeEnd)
             }
         }
     }

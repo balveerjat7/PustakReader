@@ -42,6 +42,12 @@ data class CustomExternalDict(
     val urlTemplate: String = ""
 )
 
+enum class LearnerLevel(val label: String) {
+    BEGINNER("Beginner"),
+    INTERMEDIATE("Intermediate"),
+    ADVANCED("Advanced")
+}
+
 data class ReaderSettings(
     val themeMode: ReaderThemeMode = ReaderThemeMode.SEPIA,
     val fontSizeSp: Float = 18f,
@@ -54,7 +60,13 @@ data class ReaderSettings(
     val defaultExternalDictId: String = "",
     val dailyGoalMinutes: Int = 20,
     val lastScannedFolderUri: String = "",
-    val useWebViewEpubRenderer: Boolean = true
+    val useWebViewEpubRenderer: Boolean = true,
+    val bionicReadingEnabled: Boolean = false,
+    val readingRulerEnabled: Boolean = false,
+    val inlineHindiHintsEnabled: Boolean = false,
+    val learnerLevel: LearnerLevel = LearnerLevel.BEGINNER,
+    val volumeButtonsTurnPage: Boolean = true,
+    val ttsRate: Float = 0.9f
 ) {
     val defaultExternalDict: CustomExternalDict?
         get() = externalDictionaries.firstOrNull { it.id == defaultExternalDictId }
@@ -76,6 +88,12 @@ class ReaderPreferences(private val context: Context) {
         val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
         val LAST_SCANNED_FOLDER_URI = stringPreferencesKey("last_scanned_folder_uri")
         val USE_WEBVIEW_EPUB = androidx.datastore.preferences.core.booleanPreferencesKey("use_webview_epub")
+        val BIONIC_READING = androidx.datastore.preferences.core.booleanPreferencesKey("bionic_reading")
+        val READING_RULER = androidx.datastore.preferences.core.booleanPreferencesKey("reading_ruler")
+        val INLINE_HINDI_HINTS = androidx.datastore.preferences.core.booleanPreferencesKey("inline_hindi_hints")
+        val LEARNER_LEVEL = stringPreferencesKey("learner_level")
+        val VOLUME_TURN_PAGE = androidx.datastore.preferences.core.booleanPreferencesKey("volume_turn_page")
+        val TTS_RATE = floatPreferencesKey("tts_rate")
     }
 
     val settingsFlow: Flow<ReaderSettings> = context.readerDataStore.data.map { prefs ->
@@ -85,6 +103,9 @@ class ReaderPreferences(private val context: Context) {
         val font = prefs[Keys.FONT_FAMILY]?.let {
             runCatching { ReaderFontFamily.valueOf(it) }.getOrNull()
         } ?: ReaderFontFamily.SERIF
+        val level = prefs[Keys.LEARNER_LEVEL]?.let {
+            runCatching { LearnerLevel.valueOf(it) }.getOrNull()
+        } ?: LearnerLevel.BEGINNER
 
         val externalDicts = decodeExternalDicts(prefs[Keys.EXTERNAL_DICTS_JSON])
 
@@ -100,7 +121,13 @@ class ReaderPreferences(private val context: Context) {
             defaultExternalDictId = prefs[Keys.DEFAULT_EXTERNAL_DICT_ID].orEmpty(),
             dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 20).coerceIn(5, 240),
             lastScannedFolderUri = prefs[Keys.LAST_SCANNED_FOLDER_URI].orEmpty(),
-            useWebViewEpubRenderer = prefs[Keys.USE_WEBVIEW_EPUB] ?: true
+            useWebViewEpubRenderer = prefs[Keys.USE_WEBVIEW_EPUB] ?: true,
+            bionicReadingEnabled = prefs[Keys.BIONIC_READING] ?: false,
+            readingRulerEnabled = prefs[Keys.READING_RULER] ?: false,
+            inlineHindiHintsEnabled = prefs[Keys.INLINE_HINDI_HINTS] ?: false,
+            learnerLevel = level,
+            volumeButtonsTurnPage = prefs[Keys.VOLUME_TURN_PAGE] ?: true,
+            ttsRate = (prefs[Keys.TTS_RATE] ?: 0.9f).coerceIn(0.6f, 1.5f)
         )
     }
 
@@ -176,6 +203,30 @@ class ReaderPreferences(private val context: Context) {
 
     suspend fun setUseWebViewEpubRenderer(useWebView: Boolean) {
         context.readerDataStore.edit { it[Keys.USE_WEBVIEW_EPUB] = useWebView }
+    }
+
+    suspend fun setBionicReading(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.BIONIC_READING] = enabled }
+    }
+
+    suspend fun setReadingRuler(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.READING_RULER] = enabled }
+    }
+
+    suspend fun setInlineHindiHints(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.INLINE_HINDI_HINTS] = enabled }
+    }
+
+    suspend fun setLearnerLevel(level: LearnerLevel) {
+        context.readerDataStore.edit { it[Keys.LEARNER_LEVEL] = level.name }
+    }
+
+    suspend fun setVolumeButtonsTurnPage(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.VOLUME_TURN_PAGE] = enabled }
+    }
+
+    suspend fun setTtsRate(rate: Float) {
+        context.readerDataStore.edit { it[Keys.TTS_RATE] = rate.coerceIn(0.6f, 1.5f) }
     }
 
     private fun encodeExternalDicts(list: List<CustomExternalDict>): String {

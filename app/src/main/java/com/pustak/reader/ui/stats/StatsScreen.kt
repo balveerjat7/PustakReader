@@ -75,6 +75,8 @@ fun StatsScreen(
     dailySummaries: List<DailyReadingSummary>,
     recentSessions: List<SessionWithBook>,
     dailyGoalMinutes: Int,
+    wordsLearnedCount: Int = 0,
+    wordsMasteredCount: Int = 0,
     onDailyGoalChange: (Int) -> Unit,
     onOpenBook: (Long) -> Unit,
     onBack: () -> Unit
@@ -123,7 +125,7 @@ fun StatsScreen(
                 )
             }
 
-            // 2. 4 KPI Cards
+            // 2. KPI Cards
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -157,6 +159,23 @@ fun StatsScreen(
                             label = "Finished Units",
                             value = "${stats.totalUnits}",
                             icon = Icons.Outlined.AutoStories,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        KpiCard(
+                            label = "Words Saved",
+                            value = "$wordsLearnedCount",
+                            icon = Icons.Outlined.AutoStories,
+                            modifier = Modifier.weight(1f)
+                        )
+                        KpiCard(
+                            label = "Words Mastered",
+                            value = "$wordsMasteredCount",
+                            icon = Icons.Outlined.EmojiEvents,
                             modifier = Modifier.weight(1f)
                         )
                     }

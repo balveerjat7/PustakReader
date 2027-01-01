@@ -261,15 +261,21 @@ class MainActivity : ComponentActivity() {
                             onBack = { navController.popBackStack() },
                             onDelete = { entry ->
                                 scope.launch { app.database.vocabDao().delete(entry) }
+                            },
+                            onUpdateEntry = { entry ->
+                                scope.launch { app.database.vocabDao().update(entry) }
                             }
                         )
                     }
 
                     composable("stats") {
+                        val masteredCount = remember(vocabEntries) { vocabEntries.count { it.masteryLevel >= 2 } }
                         StatsScreen(
                             dailySummaries = dailySummaries,
                             recentSessions = recentSessions,
                             dailyGoalMinutes = settings.dailyGoalMinutes,
+                            wordsLearnedCount = vocabEntries.size,
+                            wordsMasteredCount = masteredCount,
                             onDailyGoalChange = { mins ->
                                 scope.launch { app.preferences.setDailyGoalMinutes(mins) }
                             },

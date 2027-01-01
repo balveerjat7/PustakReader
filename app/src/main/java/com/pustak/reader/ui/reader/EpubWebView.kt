@@ -105,6 +105,7 @@ fun EpubWebView(
     chapters: List<EpubChapterRef>,
     settings: ReaderSettings,
     initialScrollFraction: Float = 0f,
+    hindiHintsJson: String = "{}",
     onScrollProgressChanged: (Float) -> Unit = {},
     onTap: () -> Unit,
     onSelectionChanged: (String) -> Unit,
@@ -183,9 +184,19 @@ fun EpubWebView(
         )
     }
 
-    // Load chapter HTML when chapter changes
+    // Reload chapter when Bionic Reading or Inline Hindi Hints toggles change
     val cleanChapterPath = chapterHref.substringBefore('#').removePrefix("/")
     val chapterUrl = "$VIRTUAL_ORIGIN/$cleanChapterPath"
+
+    LaunchedEffect(webViewRef, settings.bionicReadingEnabled, settings.inlineHindiHintsEnabled, hindiHintsJson) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
+        val hintsFlag = if (settings.inlineHindiHintsEnabled) "true" else "false"
+        wv.evaluateJavascript(
+            "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $hindiHintsJson);",
+            null
+        )
+    }
 
     LaunchedEffect(webViewRef, chapterUrl) {
         val wv = webViewRef ?: return@LaunchedEffect
@@ -369,6 +380,12 @@ fun EpubWebView(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             view?.evaluateJavascript(INJECTED_INTERACTION_JS, null)
+                            val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
+                            val hintsFlag = if (settings.inlineHindiHintsEnabled) "true" else "false"
+                            view?.evaluateJavascript(
+                                "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $hindiHintsJson);",
+                                null
+                            )
 
                             // Restore scroll position after "Back to previous spot", anchor jump, or saved progress
                             if (pendingRestoreScrollY >= 0) {
@@ -767,6 +784,75 @@ private val INJECTED_INTERACTION_JS = """
         if (sel && sel.toString().trim().length > 0) return;
         PustakBridge.onTapPage();
     });
+
+    // Safe one-shot English Learning enhancer (Bionic Reading + subtle Inline Hindi Hints)
+    window.pustakApplyLearning = function(enableBionic, enableHints, hintsMap) {
+        try {
+            // Remove previous inline hints
+            document.querySelectorAll('.pustak-hindi-gloss').forEach(function(el) { el.remove(); });
+
+            // Restore original plain paragraph HTML before re-applying
+            document.querySelectorAll('p[data-pustak-orig]').forEach(function(p) {
+                p.innerHTML = p.getAttribute('data-pustak-orig');
+            });
+
+            if (!enableBionic && !enableHints) return;
+
+            var seenHint = {};
+            var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+            var nodes = [];
+            var n;
+            while ((n = walker.nextNode())) {
+                if (!n.parentElement) continue;
+                var tag = n.parentElement.tagName.toLowerCase();
+                if (tag === 'script' || tag === 'style' || tag === 'code' || tag === 'pre' || tag === 'a') continue;
+                if (n.nodeValue && n.nodeValue.trim().length > 0) nodes.push(n);
+            }
+
+            nodes.forEach(function(textNode) {
+                var p = textNode.parentElement.closest('p');
+                if (p && !p.hasAttribute('data-pustak-orig')) {
+                    p.setAttribute('data-pustak-orig', p.innerHTML);
+                }
+                var text = textNode.nodeValue;
+                var parts = text.split(/(\s+)/);
+                var frag = document.createDocumentFragment();
+                var changed = false;
+
+                parts.forEach(function(part) {
+                    if (/^[A-Za-z]+$/.test(part)) {
+                        var lower = part.toLowerCase();
+                        if (enableBionic && part.length >= 2) {
+                            var boldLen = part.length <= 3 ? 1 : (part.length <= 5 ? 2 : (part.length <= 8 ? 3 : 4));
+                            var b = document.createElement('b');
+                            b.className = 'pustak-bionic';
+                            b.textContent = part.slice(0, boldLen);
+                            frag.appendChild(b);
+                            frag.appendChild(document.createTextNode(part.slice(boldLen)));
+                            changed = true;
+                        } else {
+                            frag.appendChild(document.createTextNode(part));
+                        }
+                        if (enableHints && hintsMap && hintsMap[lower] && !seenHint[lower]) {
+                            seenHint[lower] = true;
+                            var g = document.createElement('span');
+                            g.className = 'pustak-hindi-gloss';
+                            g.textContent = ' (' + hintsMap[lower].split('/')[0].trim() + ')';
+                            g.style.cssText = 'font-size:0.72em;opacity:0.72;font-weight:500;';
+                            frag.appendChild(g);
+                            changed = true;
+                        }
+                    } else {
+                        frag.appendChild(document.createTextNode(part));
+                    }
+                });
+
+                if (changed && textNode.parentNode) {
+                    textNode.parentNode.replaceChild(frag, textNode);
+                }
+            });
+        } catch (err) {}
+    };
 })();
 """.trimIndent()
 

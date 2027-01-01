@@ -84,7 +84,13 @@ data class VocabEntryEntity(
     val definition: String,
     val hindiMeaning: String = "",
     val sourceBookTitle: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val contextSentence: String = "",
+    val mySentence: String = "",
+    val lookupCount: Int = 1,
+    val masteryLevel: Int = 0, // 0=New, 1=Learning, 2=Familiar, 3=Mastered
+    val nextReviewAt: Long = 0L,
+    val lastReviewedAt: Long = 0L
 )
 
 @Entity(

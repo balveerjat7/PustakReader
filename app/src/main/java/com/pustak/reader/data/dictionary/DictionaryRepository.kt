@@ -82,6 +82,10 @@ class DictionaryRepository(private val context: Context) {
             .replace(Regex("^[^a-zA-Z0-9\\u0900-\\u097F]+|[^a-zA-Z0-9\\u0900-\\u097F]+$"), "")
     }
 
+    suspend fun getOfflineDictionaryMap(): Map<String, DictionaryResult> = withContext(Dispatchers.IO) {
+        ensureLoaded()
+    }
+
     suspend fun lookupOffline(rawWord: String): DictionaryResult? = withContext(Dispatchers.IO) {
         val map = ensureLoaded()
         val cleaned = cleanQuery(rawWord).lowercase()
