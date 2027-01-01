@@ -568,7 +568,8 @@ object EnglishHelper {
 
     /**
      * Extracts the sentence inside [fullText] that contains [target] (case-insensitive),
-     * bounded cleanly to [maxLen] characters for fast, accurate context translation.
+     * preferring whole-word boundary matches so "grave" never matches "gravel",
+     * bounded cleanly to [maxLen] characters around [target].
      */
     fun extractContainingSentence(fullText: String, target: String, maxLen: Int = 260): String {
         val cleanFull = fullText.replace(Regex("\\s+"), " ").trim()
@@ -577,16 +578,18 @@ object EnglishHelper {
         if (cleanTarget.isEmpty()) return cleanFull.take(maxLen)
 
         val sentences = splitIntoSentences(cleanFull)
-        val match = sentences.firstOrNull {
-            it.contains(cleanTarget, ignoreCase = true)
-        }
+        val wordRegex = if (Regex("^[A-Za-z0-9]+$").matches(cleanTarget)) {
+            Regex("\\b${Regex.escape(cleanTarget)}\\b", RegexOption.IGNORE_CASE)
+        } else null
+        val match = (if (wordRegex != null) sentences.firstOrNull { wordRegex.containsMatchIn(it) } else null)
+            ?: sentences.firstOrNull { it.contains(cleanTarget, ignoreCase = true) }
         if (match != null) {
             return if (match.length <= maxLen) match else trimAroundTarget(match, cleanTarget, maxLen)
         }
         return if (cleanFull.length <= maxLen) cleanFull else trimAroundTarget(cleanFull, cleanTarget, maxLen)
     }
 
-    private fun trimAroundTarget(text: String, target: String, maxLen: Int): String {
+    internal fun trimAroundTarget(text: String, target: String, maxLen: Int): String {
         val idx = text.indexOf(target, ignoreCase = true)
         if (idx < 0) return text.take(maxLen).trim()
         val half = ((maxLen - target.length) / 2).coerceAtLeast(24)

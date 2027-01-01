@@ -44,8 +44,10 @@ object GutenbergRepository {
                 for (i in 0 until results.length().coerceAtMost(20)) {
                     val item = results.getJSONObject(i)
                     val formats = item.optJSONObject("formats") ?: continue
-                    val epubUrl = formats.optString("application/epub+zip")
-                        .takeIf { it.startsWith("http") } ?: continue
+                    val rawUrl = formats.optString("application/epub+zip")
+                    val epubUrl = rawUrl
+                        .replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                        .takeIf { it.startsWith("https://", ignoreCase = true) } ?: continue
 
                     val authorsArr = item.optJSONArray("authors")
                     val authorName = if (authorsArr != null && authorsArr.length() > 0) {
@@ -73,20 +75,55 @@ object GutenbergRepository {
                 val safeTitle = book.title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40)
                 val outDir = File(context.cacheDir, "classics").apply { mkdirs() }
                 val dest = File(outDir, "gutenberg_${book.id}_$safeTitle.epub")
+                val part = File(outDir, "${dest.name}.part")
+                val maxBytes = 50L * 1024L * 1024L
 
-                openFollowingRedirects(book.epubUrl, accept = "*/*", connectMs = 15_000, readMs = 25_000) { conn ->
-                    if (conn.responseCode !in 200..299) {
-                        throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
+                try {
+                    openFollowingRedirects(
+                        book.epubUrl.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://"),
+                        accept = "*/*",
+                        connectMs = 15_000,
+                        readMs = 25_000
+                    ) { conn ->
+                        if (conn.responseCode !in 200..299) {
+                            throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
+                        }
+                        if (conn.contentLengthLong > maxBytes) {
+                            throw IllegalStateException("Book file exceeds maximum allowed size (50 MB)")
+                        }
+                        conn.inputStream.use { input ->
+                            part.outputStream().use { output ->
+                                val buf = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    total += n
+                                    if (total > maxBytes) {
+                                        throw IllegalStateException("Download exceeded 50 MB safety limit")
+                                    }
+                                    output.write(buf, 0, n)
+                                }
+                            }
+                        }
                     }
-                    conn.inputStream.use { input ->
-                        dest.outputStream().use { output -> input.copyTo(output) }
+                    if (part.length() < 1024L) {
+                        throw IllegalStateException("Downloaded file is invalid or empty")
                     }
+                    // Verify downloaded file is a valid ZIP/EPUB container before moving into place
+                    java.util.zip.ZipFile(part).use { z ->
+                        if (z.size() <= 0) throw IllegalStateException("Downloaded EPUB is empty")
+                    }
+                    if (dest.exists()) dest.delete()
+                    if (!part.renameTo(dest)) {
+                        part.copyTo(dest, overwrite = true)
+                        part.delete()
+                    }
+                    dest
+                } catch (e: Exception) {
+                    part.delete()
+                    throw e
                 }
-                if (dest.length() < 1024L) {
-                    dest.delete()
-                    throw IllegalStateException("Downloaded file is invalid or empty")
-                }
-                dest
             }
         }
 
@@ -99,20 +136,28 @@ object GutenbergRepository {
     ): T {
         var currentUrl = startUrl
         repeat(6) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val parsed = URL(currentUrl)
+            if (!parsed.protocol.equals("https", ignoreCase = true)) {
+                throw IllegalStateException("Refusing insecure non-HTTPS download URL")
+            }
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 requestMethod = "GET"
                 connectTimeout = connectMs
                 readTimeout = readMs
                 setRequestProperty("Accept", accept)
-                setRequestProperty("User-Agent", "PustakReader-Android/1.7")
+                setRequestProperty("User-Agent", "PustakReader-Android/1.9")
             }
             val code = conn.responseCode
             if (code in listOf(301, 302, 303, 307, 308)) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (location.isNullOrBlank()) throw IllegalStateException("Redirect missing location header")
-                currentUrl = URL(URL(currentUrl), location).toString()
+                val nextUrl = URL(parsed, location)
+                if (!nextUrl.protocol.equals("https", ignoreCase = true)) {
+                    throw IllegalStateException("Refusing insecure redirect to ${nextUrl.protocol}")
+                }
+                currentUrl = nextUrl.toString()
             } else {
                 return try {
                     block(conn)

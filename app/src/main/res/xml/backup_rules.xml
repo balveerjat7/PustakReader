@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="books/" />
+    <exclude domain="file" path="covers/" />
+    <exclude domain="file" path="online_hindi_cache.json" />
+    <exclude domain="file" path="online_hindi_cache_v2.json" />
+    <exclude domain="file" path="context_hindi_cache_v1.json" />
+    <exclude domain="file" path="context_hindi_cache_v2.json" />
+</full-backup-content>

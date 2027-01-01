@@ -109,6 +109,7 @@ fun EpubWebView(
     hindiHintsJson: String = "{}",
     savedWordsJson: String = "[]",
     paragraphHindiJson: String = "{}",
+    highlightsJson: String = "[]",
     onScrollProgressChanged: (Float) -> Unit = {},
     onTap: () -> Unit,
     onSelectionChanged: (String) -> Unit,
@@ -171,6 +172,7 @@ fun EpubWebView(
     val latestHindiHintsJson by rememberUpdatedState(hindiHintsJson.ifBlank { "{}" })
     val latestSavedWordsJson by rememberUpdatedState(savedWordsJson.ifBlank { "[]" })
     val latestParagraphHindiJson by rememberUpdatedState(paragraphHindiJson.ifBlank { "{}" })
+    val latestHighlightsJson by rememberUpdatedState(highlightsJson.ifBlank { "[]" })
     val latestCssString by rememberUpdatedState(cssString)
     val latestChapterIndex by rememberUpdatedState(currentChapterIndex)
     val latestChapters by rememberUpdatedState(chapters)
@@ -217,7 +219,8 @@ fun EpubWebView(
         settings.tapToRevealHindiHints,
         settings.savedWordsUnderlineEnabled,
         hindiHintsJson,
-        savedWordsJson
+        savedWordsJson,
+        highlightsJson
     ) {
         val wv = webViewRef ?: return@LaunchedEffect
         val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
@@ -225,8 +228,9 @@ fun EpubWebView(
         val revealFlag = if (settings.tapToRevealHindiHints) "true" else "false"
         val safeHints = hindiHintsJson.ifBlank { "{}" }
         val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson.ifBlank { "[]" } else "[]"
+        val safeHighlights = highlightsJson.ifBlank { "[]" }
         wv.evaluateJavascript(
-            "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $safeHints, $activeSaved);",
+            "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $safeHints, $activeSaved); if (window.pustakApplyHighlights) window.pustakApplyHighlights($safeHighlights);",
             null
         )
     }
@@ -323,8 +327,8 @@ fun EpubWebView(
                                             Uri.parse(srcUrl).path?.removePrefix("/").orEmpty()
                                         )
                                         val entry = findEntry(zip, parsedPath) ?: return@withContext null
-                                        val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }
-                                            .getOrNull() ?: return@withContext null
+                                        val bytes = readEntryBytesLimited(zip, entry, MAX_MEDIA_ENTRY_BYTES)
+                                            ?: return@withContext null
                                         decodeSampledBitmap(bytes, maxDimension = 1800)
                                     }
                                     if (bmp != null) {
@@ -342,11 +346,21 @@ fun EpubWebView(
                             request: WebResourceRequest?
                         ): WebResourceResponse? {
                             val reqUrl = request?.url ?: return null
-                            if (reqUrl.host != VIRTUAL_HOST) return super.shouldInterceptRequest(view, request)
+                            if (reqUrl.host != VIRTUAL_HOST) {
+                                // Block all external network calls (tracking pixels, remote scripts, etc.)
+                                return WebResourceResponse(
+                                    "text/plain",
+                                    "UTF-8",
+                                    403,
+                                    "Blocked",
+                                    emptyMap(),
+                                    ByteArrayInputStream(ByteArray(0))
+                                )
+                            }
                             val rawPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty())
                             if (rawPath == "__pustak_custom_font__" && latestSettings.customFontPath.isNotBlank()) {
                                 val fontFile = File(latestSettings.customFontPath)
-                                if (fontFile.exists()) {
+                                if (fontFile.exists() && fontFile.length() in 1..MAX_MEDIA_ENTRY_BYTES) {
                                     val fontMime = guessMimeType(fontFile.name)
                                     val fontBytes = runCatching { fontFile.readBytes() }.getOrNull()
                                     if (fontBytes != null) {
@@ -359,8 +373,12 @@ fun EpubWebView(
                             val entry = findEntry(zip, rawPath) ?: return null
 
                             val mimeType = guessMimeType(entry.name)
-                            val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }
-                                .getOrNull() ?: return null
+                            val isTextResource = mimeType == "text/html" ||
+                                mimeType == "application/xhtml+xml" ||
+                                mimeType.startsWith("text/") ||
+                                mimeType.contains("css")
+                            val limit = if (isTextResource) MAX_TEXT_ENTRY_BYTES else MAX_MEDIA_ENTRY_BYTES
+                            val bytes = readEntryBytesLimited(zip, entry, limit) ?: return null
 
                             if (mimeType == "text/html" || mimeType == "application/xhtml+xml") {
                                 val html = injectBridgeAndCss(String(bytes, Charsets.UTF_8), latestCssString)
@@ -373,7 +391,7 @@ fun EpubWebView(
 
                             return WebResourceResponse(
                                 mimeType,
-                                if (mimeType.startsWith("text/") || mimeType.contains("css")) "UTF-8" else null,
+                                if (isTextResource) "UTF-8" else null,
                                 ByteArrayInputStream(bytes)
                             )
                         }
@@ -385,14 +403,16 @@ fun EpubWebView(
                             val reqUrl = request?.url ?: return false
                             val scheme = reqUrl.scheme?.lowercase().orEmpty()
 
-                            // Open external web links in system browser
+                            // Open external web links in system browser only on explicit user gesture
                             if ((scheme == "http" || scheme == "https") && reqUrl.host != VIRTUAL_HOST) {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, reqUrl).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                    )
+                                if (request.isForMainFrame && request.hasGesture()) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, reqUrl).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }
                                 }
                                 return true
                             }
@@ -468,8 +488,9 @@ fun EpubWebView(
                             )
                             val paraFlag = if (curSettings.paragraphHindiEnabled) "true" else "false"
                             val paraJson = latestParagraphHindiJson
+                            val hlJson = latestHighlightsJson
                             view?.evaluateJavascript(
-                                "if (window.pustakSetParagraphHindi) window.pustakSetParagraphHindi($paraFlag, $paraJson);",
+                                "if (window.pustakSetParagraphHindi) window.pustakSetParagraphHindi($paraFlag, $paraJson); if (window.pustakApplyHighlights) window.pustakApplyHighlights($hlJson);",
                                 null
                             )
 
@@ -917,10 +938,43 @@ private val INJECTED_INTERACTION_JS = """
         PustakBridge.onTapPage();
     });
 
+    function pustakUnwrapHighlights() {
+        var marks = Array.prototype.slice.call(document.querySelectorAll('mark.pustak-highlight'));
+        var parents = [];
+        for (var i = 0; i < marks.length; i++) {
+            var m = marks[i];
+            var p = m.parentNode;
+            if (!p) continue;
+            if (parents.indexOf(p) === -1) parents.push(p);
+            while (m.firstChild) {
+                p.insertBefore(m.firstChild, m);
+            }
+            p.removeChild(m);
+        }
+        for (var j = 0; j < parents.length; j++) {
+            try { parents[j].normalize(); } catch (e) {}
+        }
+    }
+
+    function pustakHexToRgb(hex) {
+        if (!hex || typeof hex !== 'string') return [255, 224, 130];
+        var clean = hex.replace('#', '').trim();
+        if (clean.length === 8) clean = clean.slice(2);
+        if (clean.length !== 6) return [255, 224, 130];
+        var num = parseInt(clean, 16);
+        if (isNaN(num)) return [255, 224, 130];
+        return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+    }
+
+    function pustakEscapeRegex(s) {
+        return s.replace(/[.*+?^()\u0024{}|[\]\\]/g, '\\$&');
+    }
+
     // Safe one-shot English Learning enhancer (Bionic Reading + Tap-to-Reveal Hindi Hints + Saved Words underline)
     window.pustakApplyLearning = function(enableBionic, enableHints, tapToReveal, hintsMap, savedWordsArr) {
         try {
-            // 1. Remove any previously injected glosses / restore saved leaf block HTML (reverse order for safety)
+            // 1. Unwrap highlights & remove injected glosses / restore saved leaf block HTML (reverse order for safety)
+            pustakUnwrapHighlights();
             document.querySelectorAll('.pustak-hindi-gloss').forEach(function(el) { el.remove(); });
             var savedOrigEls = Array.prototype.slice.call(document.querySelectorAll('[data-pustak-orig]'));
             savedOrigEls.reverse().forEach(function(el) {
@@ -1033,21 +1087,162 @@ private val INJECTED_INTERACTION_JS = """
             }
         } catch (err) {}
     };
+
+    window.pustakApplyHighlights = function(list) {
+        try {
+            pustakUnwrapHighlights();
+            if (!Array.isArray(list) || list.length === 0) return;
+
+            var blockSel = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th, dd, dt, figcaption';
+            var blocks = document.querySelectorAll(blockSel);
+            if (!blocks || blocks.length === 0) return;
+
+            for (var h = 0; h < list.length; h++) {
+                var item = list[h];
+                if (!item || !item.text) continue;
+                var needle = String(item.text).replace(/\s+/g, ' ').trim();
+                if (!needle) continue;
+
+                var rgb = pustakHexToRgb(item.color);
+                var note = item.note ? String(item.note).trim() : '';
+                var pattern = /^[A-Za-z0-9]+$/.test(needle)
+                    ? ('\\b' + pustakEscapeRegex(needle) + '\\b')
+                    : pustakEscapeRegex(needle).replace(/\s+/g, '\\s+');
+                var re;
+                try {
+                    re = new RegExp(pattern, 'gi');
+                } catch (e) {
+                    continue;
+                }
+
+                var applied = false;
+                for (var bi = 0; bi < blocks.length && !applied; bi++) {
+                    var blk = blocks[bi];
+                    var walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT, null, false);
+                    var entries = [];
+                    var full = '';
+                    var n;
+                    while ((n = walker.nextNode())) {
+                        var p = n.parentElement;
+                        if (!p) continue;
+                        if (p.closest('.pustak-para-hindi, .pustak-hindi-gloss, script, style, code, pre, svg, button')) continue;
+                        if (p.closest(blockSel) !== blk) continue;
+                        var val = n.nodeValue || '';
+                        if (val.length === 0) continue;
+                        var start = full.length;
+                        full += val;
+                        entries.push({
+                            node: n,
+                            start: start,
+                            end: start + val.length,
+                            inMark: !!(p.closest('mark.pustak-highlight'))
+                        });
+                    }
+                    if (!full) continue;
+
+                    re.lastIndex = 0;
+                    var match;
+                    while ((match = re.exec(full)) !== null) {
+                        if (match[0].length === 0) {
+                            re.lastIndex++;
+                            continue;
+                        }
+                        var mStart = match.index;
+                        var mEnd = mStart + match[0].length;
+                        var slices = [];
+                        var allInMark = true;
+                        for (var ei = 0; ei < entries.length; ei++) {
+                            var entry = entries[ei];
+                            if (entry.end <= mStart || entry.start >= mEnd) continue;
+                            if (!entry.inMark) allInMark = false;
+                            slices.push({
+                                node: entry.node,
+                                localStart: Math.max(0, mStart - entry.start),
+                                localEnd: Math.min(entry.end, mEnd) - entry.start
+                            });
+                        }
+                        if (slices.length === 0 || allInMark) continue;
+
+                        // Wrap slices from back to front so earlier text-node offsets stay valid
+                        for (var si = slices.length - 1; si >= 0; si--) {
+                            var sl = slices[si];
+                            var targetNode = sl.node;
+                            if (sl.localEnd <= sl.localStart || !targetNode.parentNode) continue;
+                            if (sl.localEnd < targetNode.nodeValue.length) {
+                                targetNode.splitText(sl.localEnd);
+                            }
+                            if (sl.localStart > 0) {
+                                targetNode = targetNode.splitText(sl.localStart);
+                            }
+                            var mark = document.createElement('mark');
+                            mark.className = 'pustak-highlight';
+                            mark.style.setProperty('--hl-r', String(rgb[0]));
+                            mark.style.setProperty('--hl-g', String(rgb[1]));
+                            mark.style.setProperty('--hl-b', String(rgb[2]));
+                            if (note) mark.setAttribute('title', note);
+                            targetNode.parentNode.insertBefore(mark, targetNode);
+                            mark.appendChild(targetNode);
+                        }
+                        applied = true;
+                        break;
+                    }
+                }
+            }
+        } catch (err) {}
+    };
 })();
 """.trimIndent()
 
+private const val MAX_TEXT_ENTRY_BYTES = 10L * 1024L * 1024L
+private const val MAX_MEDIA_ENTRY_BYTES = 40L * 1024L * 1024L
+
+private fun readEntryBytesLimited(zip: ZipFile, entry: java.util.zip.ZipEntry, maxBytes: Long): ByteArray? {
+    if (entry.size > maxBytes) return null
+    return runCatching {
+        zip.getInputStream(entry).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) return@runCatching null
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        }
+    }.getOrNull()
+}
+
+private fun sanitizeEpubHtml(rawHtml: String): String {
+    return rawHtml
+        .replace(Regex("(?is)<script\\b[^>]*>.*?</script\\s*>"), "")
+        .replace(Regex("(?is)<script\\b[^>]*/>"), "")
+        .replace(Regex("(?is)<iframe\\b[^>]*>.*?</iframe\\s*>"), "")
+        .replace(Regex("(?is)<iframe\\b[^>]*/>"), "")
+        .replace(Regex("(?is)<object\\b[^>]*>.*?</object\\s*>"), "")
+        .replace(Regex("(?is)<embed\\b[^>]*>"), "")
+        .replace(Regex("(?is)<form\\b[^>]*>.*?</form\\s*>"), "")
+        .replace(Regex("(?i)\\s+on[a-z]+\\s*=\\s*\"[^\"]*\""), "")
+        .replace(Regex("(?i)\\s+on[a-z]+\\s*=\\s*'[^']*'"), "")
+        .replace(Regex("(?i)\\s+on[a-z]+\\s*=\\s*[^\\s>]+"), "")
+        .replace(Regex("(?i)(href|src)\\s*=\\s*([\"'])\\s*javascript:[^\"']*\\2"), "$1=$2#$2")
+}
+
 private fun injectBridgeAndCss(rawHtml: String, css: String): String {
+    val safeHtml = sanitizeEpubHtml(rawHtml)
     val headInjection = """
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0">
         <style id="pustak-reader-style">$css</style>
     """.trimIndent()
     return when {
-        rawHtml.contains("</head>", ignoreCase = true) ->
-            rawHtml.replaceFirst(Regex("(?i)</head>"), "$headInjection</head>")
-        rawHtml.contains("<html", ignoreCase = true) ->
-            rawHtml.replaceFirst(Regex("(?i)(<html[^>]*>)"), "$1<head>$headInjection</head>")
+        safeHtml.contains("</head>", ignoreCase = true) ->
+            safeHtml.replaceFirst(Regex("(?i)</head>"), "$headInjection</head>")
+        safeHtml.contains("<html", ignoreCase = true) ->
+            safeHtml.replaceFirst(Regex("(?i)(<html[^>]*>)"), "$1<head>$headInjection</head>")
         else ->
-            "<!DOCTYPE html><html><head>$headInjection</head><body>$rawHtml</body></html>"
+            "<!DOCTYPE html><html><head>$headInjection</head><body>$safeHtml</body></html>"
     }
 }
 
@@ -1068,6 +1263,7 @@ private fun buildReaderCss(
     val dividerHex = colorToCssHex(dividerArgb)
     val surfaceHex = colorToCssHex(surfaceArgb)
     val zebraBg = if (isDark) "rgba(255,255,255,0.04)" else "rgba(0,0,0,0.03)"
+    val hlAlpha = if (isDark) "0.36" else "0.45"
     val customFontFile = settings.customFontPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
     val hasCustomFont = customFontFile != null
     val fontFaceRule = if (customFontFile != null) {
@@ -1091,6 +1287,15 @@ private fun buildReaderCss(
     }
     return """
         $fontFaceRule
+        :root {
+            --pustak-hl-alpha: $hlAlpha;
+        }
+        mark.pustak-highlight {
+            background-color: rgba(var(--hl-r, 255), var(--hl-g, 224), var(--hl-b, 130), var(--pustak-hl-alpha)) !important;
+            color: inherit !important;
+            border-radius: 3px;
+            padding: 0 1px;
+        }
         .pustak-saved-word {
             text-decoration: underline dotted $accentHex;
             text-underline-offset: 3px;

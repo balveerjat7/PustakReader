@@ -147,6 +147,55 @@ interface VocabDao {
     suspend fun delete(entry: VocabEntryEntity)
 }
 
+suspend fun VocabDao.upsertEnriched(
+    word: String,
+    phonetic: String = "",
+    partOfSpeech: String = "",
+    definition: String = "",
+    hindiMeaning: String = "",
+    sourceBookTitle: String = "",
+    contextSentence: String = ""
+) {
+    val cleanWord = word.trim().lowercase()
+    if (cleanWord.isEmpty()) return
+    val cleanContext = contextSentence.trim().take(220)
+    val placeholderDefs = setOf("Online Hindi translation", "Saved from reading context", "")
+    val existing = findByWord(cleanWord)
+    if (existing != null) {
+        val betterDef = if (definition.isNotBlank() && definition !in placeholderDefs && existing.definition in placeholderDefs) {
+            definition
+        } else {
+            existing.definition
+        }
+        val betterHindi = hindiMeaning.trim().ifBlank { existing.hindiMeaning }
+        val betterContext = cleanContext.ifBlank { existing.contextSentence }
+        val betterPhonetic = existing.phonetic.ifBlank { phonetic }
+        val betterPos = existing.partOfSpeech.ifBlank { partOfSpeech }
+        update(
+            existing.copy(
+                lookupCount = existing.lookupCount + 1,
+                definition = betterDef,
+                hindiMeaning = betterHindi,
+                contextSentence = betterContext,
+                phonetic = betterPhonetic,
+                partOfSpeech = betterPos
+            )
+        )
+    } else {
+        insert(
+            VocabEntryEntity(
+                word = cleanWord,
+                phonetic = phonetic,
+                partOfSpeech = partOfSpeech,
+                definition = definition,
+                hindiMeaning = hindiMeaning.trim(),
+                sourceBookTitle = sourceBookTitle,
+                contextSentence = cleanContext
+            )
+        )
+    }
+}
+
 @Dao
 interface ReadingStatsDao {
     @Insert

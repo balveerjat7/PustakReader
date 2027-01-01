@@ -95,6 +95,7 @@ import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.local.BookmarkEntity
 import com.pustak.reader.data.local.HighlightEntity
 import com.pustak.reader.data.local.VocabEntryEntity
+import com.pustak.reader.data.local.upsertEnriched
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.data.prefs.ReaderThemeMode
 import com.pustak.reader.ui.stats.TrackReadingSession
@@ -848,22 +849,15 @@ fun PdfReaderScreen(
             onPronounce = { word -> tts.speakWord(word, slow = false) },
             onSaveWord = { result ->
                 scope.launch {
-                    val existing = app.database.vocabDao().findByWord(result.word)
-                    if (existing != null) {
-                        app.database.vocabDao().incrementLookupCount(result.word)
-                    } else {
-                        app.database.vocabDao().insert(
-                            VocabEntryEntity(
-                                word = result.word,
-                                phonetic = result.phonetic,
-                                partOfSpeech = result.partOfSpeech,
-                                definition = result.definition,
-                                hindiMeaning = result.hindiMeaning,
-                                sourceBookTitle = book.title,
-                                contextSentence = result.example
-                            )
-                        )
-                    }
+                    app.database.vocabDao().upsertEnriched(
+                        word = result.word,
+                        phonetic = result.phonetic,
+                        partOfSpeech = result.partOfSpeech,
+                        definition = result.definition,
+                        hindiMeaning = result.hindiMeaning,
+                        sourceBookTitle = book.title,
+                        contextSentence = result.example
+                    )
                 }
             },
             onDismiss = { showKeywordsSheet = false }
@@ -914,22 +908,15 @@ fun PdfReaderScreen(
             },
             onSaveVocabulary = { result ->
                 scope.launch {
-                    val existing = app.database.vocabDao().findByWord(result.word)
-                    if (existing != null) {
-                        app.database.vocabDao().incrementLookupCount(result.word)
-                    } else {
-                        app.database.vocabDao().insert(
-                            VocabEntryEntity(
-                                word = result.word,
-                                phonetic = result.phonetic,
-                                partOfSpeech = result.partOfSpeech,
-                                definition = result.definition,
-                                hindiMeaning = result.hindiMeaning,
-                                sourceBookTitle = book.title,
-                                contextSentence = pdfContextSentence.ifBlank { text }.take(220)
-                            )
-                        )
-                    }
+                    app.database.vocabDao().upsertEnriched(
+                        word = result.word,
+                        phonetic = result.phonetic,
+                        partOfSpeech = result.partOfSpeech,
+                        definition = result.definition,
+                        hindiMeaning = result.hindiMeaning,
+                        sourceBookTitle = book.title,
+                        contextSentence = pdfContextSentence.ifBlank { result.example }.ifBlank { text }
+                    )
                 }
             },
             onSaveHighlight = { selectedText, colorHex, note ->

@@ -765,7 +765,7 @@ fun WordActionSheet(
         } else null
     }
 
-    // Auto-fetch non-AI sentence-context meaning when a word is selected from a real book sentence
+    // Auto-fetch sentence-context meaning (Google Translate neural MT) when a word is selected from a book sentence
     LaunchedEffect(lookupWord, contextSentence, targetLanguageCode) {
         val cleanWord = dictionaryRepository.cleanQuery(lookupWord)
         val cleanSent = contextSentence.trim()
@@ -1013,7 +1013,7 @@ fun WordActionSheet(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Non-AI Sentence-Context Meaning Card (automatic when selected from a book sentence)
+                    // Sentence-Context Meaning Card (Google Translate neural MT)
                     if (isLoadingContext) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1041,7 +1041,11 @@ fun WordActionSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (ctx.usedSentenceContext) "Context Meaning ($targetLanguageName)" else "Sentence Meaning ($targetLanguageName)",
+                                        text = if (ctx.usedSentenceContext) {
+                                            "Context Meaning ($targetLanguageName · Online)"
+                                        } else {
+                                            "Translation ($targetLanguageName · Online)"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
@@ -1052,9 +1056,10 @@ fun WordActionSheet(
                                                 onSaveVocabulary(
                                                     DictionaryResult(
                                                         word = ctx.word,
-                                                        definition = ctx.fullSentenceTranslation.ifBlank { contextSentence.take(120) },
+                                                        definition = "Saved from reading context",
                                                         hindiMeaning = ctx.contextualMeaning,
-                                                        sourceLabel = "Context NMT"
+                                                        example = contextSentence.take(220),
+                                                        sourceLabel = "Google Translate"
                                                     )
                                                 )
                                                 Toast.makeText(context, "Saved \"${ctx.word}\" to Vocabulary", Toast.LENGTH_SHORT).show()

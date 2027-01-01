@@ -129,4 +129,32 @@ class DictionaryValidationTest {
         val keyTomb = DictionaryRepository.contextCacheKey("grave", "He sat near the grave.")
         assertTrue(keyMistake != keyTomb)
     }
+
+    @Test
+    fun contextCacheKey_distinguishesLongSharedPrefixSentences() {
+        val sentA = "When we reached the village after walking all morning, I saw her grave face."
+        val sentB = "When we reached the village after walking all morning, we visited the old grave."
+        val keyA = DictionaryRepository.contextCacheKey("grave", sentA)
+        val keyB = DictionaryRepository.contextCacheKey("grave", sentB)
+        assertTrue("Expected distinct SHA-256 cache keys for identical 24-char prefixes", keyA != keyB)
+        assertEquals(keyA, DictionaryRepository.contextCacheKey("Grave", sentA.uppercase()))
+    }
+
+    @Test
+    fun extractContainingSentence_prefersWholeWordOverSubstring() {
+        val paragraph = "The road was covered in thick gravel near the bend. Her expression turned grave when she heard the news."
+        val sentence = EnglishHelper.extractContainingSentence(paragraph, "grave")
+        assertEquals("Her expression turned grave when she heard the news.", sentence)
+    }
+
+    @Test
+    fun trimAroundTarget_keepsTargetWordInLongSentence() {
+        val prefix = "Even though the travelers had crossed several quiet valleys and narrow wooden bridges during the long exhausting afternoon, " +
+            "nobody spoke a single word while watching the dark clouds gather steadily over the eastern ridge until the guide stopped and made a "
+        val longSentence = prefix + "grave warning about the coming storm before dusk settled."
+        assertTrue(longSentence.length > 280)
+        val trimmed = EnglishHelper.trimAroundTarget(longSentence, "grave", 280)
+        assertTrue("Trimmed sentence must keep target word", trimmed.contains("grave"))
+        assertTrue("Trimmed sentence must stay within limit", trimmed.length <= 280)
+    }
 }

@@ -14,6 +14,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 data class DictionaryResult(
@@ -313,7 +314,7 @@ class DictionaryRepository(private val context: Context) {
     }
 
     /**
-     * Non-AI sentence-context translation (zero API key!).
+     * Sentence-context translation via Google Translate neural MT (no API key).
      * Wraps [rawWord] inside its real [sentence] with `[[...]]` markers and asks Google Neural MT
      * to translate the full sentence so dual-meaning words (e.g. "grave", "light", "fair", "left")
      * resolve to the exact sense used in that sentence. Falls back cleanly to single-word NMT
@@ -326,7 +327,12 @@ class DictionaryRepository(private val context: Context) {
         targetLangName: String = "Hindi"
     ): Result<ContextualWordResult> = withContext(Dispatchers.IO) {
         val word = cleanQuery(rawWord)
-        val cleanSentence = sentence.replace(Regex("\\s+"), " ").trim().take(280)
+        val normalizedSentence = sentence.replace(Regex("\\s+"), " ").trim()
+        val cleanSentence = if (normalizedSentence.length <= 280) {
+            normalizedSentence
+        } else {
+            com.pustak.reader.data.learning.EnglishHelper.trimAroundTarget(normalizedSentence, word, 280)
+        }
         if (word.isEmpty()) return@withContext Result.failure(IllegalArgumentException("No word selected."))
         if (cleanSentence.isEmpty() || cleanSentence.equals(word, ignoreCase = true)) {
             val single = translateInline(word, targetLangCode, targetLangName)
@@ -343,14 +349,13 @@ class DictionaryRepository(private val context: Context) {
         val cKey = contextCacheKey(word, cleanSentence)
         if (targetLangCode == "hi") {
             ensureOnlineCacheLoaded()
-            val cachedCtx = contextHindiCache[cKey]
-            val cachedFull = contextSentenceCache[com.pustak.reader.data.learning.EnglishHelper.paragraphKey(cleanSentence).take(32)]
-            if (!cachedCtx.isNullOrBlank() && isValidSingleWordHint(word, cachedCtx, "hi")) {
+            val cached = getContextCached(cKey)
+            if (cached != null && isValidSingleWordHint(word, cached.meaning, "hi")) {
                 return@withContext Result.success(
                     ContextualWordResult(
                         word = word,
-                        contextualMeaning = cachedCtx,
-                        fullSentenceTranslation = cachedFull.orEmpty(),
+                        contextualMeaning = cached.meaning,
+                        fullSentenceTranslation = cached.fullSentence,
                         usedSentenceContext = true
                     )
                 )
@@ -392,13 +397,8 @@ class DictionaryRepository(private val context: Context) {
                 }
             }
 
-            if (targetLangCode == "hi" && contextualMeaning.isNotBlank()) {
-                if (usedContext) {
-                    contextHindiCache[cKey] = contextualMeaning
-                }
-                if (fullSentence.isNotBlank()) {
-                    contextSentenceCache[com.pustak.reader.data.learning.EnglishHelper.paragraphKey(cleanSentence).take(32)] = fullSentence
-                }
+            if (targetLangCode == "hi" && contextualMeaning.isNotBlank() && usedContext) {
+                putContextCached(cKey, contextualMeaning, fullSentence)
                 saveOnlineCache()
             }
 
@@ -453,8 +453,15 @@ class DictionaryRepository(private val context: Context) {
         }
 
         internal fun contextCacheKey(word: String, sentence: String): String {
-            val sKey = com.pustak.reader.data.learning.EnglishHelper.paragraphKey(sentence).take(24)
-            return "${word.lowercase().trim()}|$sKey"
+            val normWord = word.lowercase().trim()
+            val normSentence = sentence.lowercase()
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("$normWord|$normSentence".toByteArray(Charsets.UTF_8))
+            val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+            return "$normWord|$hex"
         }
 
         internal fun isValidTranslation(source: String, translated: String, targetLangCode: String): Boolean {
@@ -617,12 +624,30 @@ class DictionaryRepository(private val context: Context) {
         }
     }
 
+    private data class CachedContextEntry(
+        val meaning: String,
+        val fullSentence: String = ""
+    )
+
     private val onlineHindiCache = ConcurrentHashMap<String, String>()
-    private val contextHindiCache = ConcurrentHashMap<String, String>()
-    private val contextSentenceCache = ConcurrentHashMap<String, String>()
+    private val contextHindiCache = object : LinkedHashMap<String, CachedContextEntry>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedContextEntry>?): Boolean {
+            return size > 800
+        }
+    }
     @Volatile
     private var cacheLoaded = false
     private val cacheLock = Any()
+
+    private fun getContextCached(key: String): CachedContextEntry? = synchronized(cacheLock) {
+        contextHindiCache[key]
+    }
+
+    private fun putContextCached(key: String, meaning: String, fullSentence: String) {
+        synchronized(cacheLock) {
+            contextHindiCache[key] = CachedContextEntry(meaning = meaning, fullSentence = fullSentence)
+        }
+    }
 
     private val hintStopWords = setOf(
         "about", "above", "after", "again", "against", "always", "another", "around",
@@ -640,16 +665,18 @@ class DictionaryRepository(private val context: Context) {
     )
 
     private fun cacheFile(): File = File(context.filesDir, "online_hindi_cache_v2.json")
-    private fun contextCacheFile(): File = File(context.filesDir, "context_hindi_cache_v1.json")
+    private fun contextCacheFile(): File = File(context.filesDir, "context_hindi_cache_v2.json")
 
     private fun ensureOnlineCacheLoaded() {
         if (cacheLoaded) return
         synchronized(cacheLock) {
             if (cacheLoaded) return
-            // Purge old v1 cache that could contain crowdsourced MyMemory garbage entries
+            // Purge old caches that could contain crowdsourced MyMemory garbage or colliding 24-char keys
             runCatching {
                 val legacy = File(context.filesDir, "online_hindi_cache.json")
                 if (legacy.exists()) legacy.delete()
+                val legacyCtx = File(context.filesDir, "context_hindi_cache_v1.json")
+                if (legacyCtx.exists()) legacyCtx.delete()
             }
             var purgedAny = false
             runCatching {
@@ -679,10 +706,13 @@ class DictionaryRepository(private val context: Context) {
                     val keys = obj.keys()
                     while (keys.hasNext()) {
                         val k = keys.next()
-                        val v = obj.optString(k, "").trim()
+                        val entryObj = obj.optJSONObject(k)
+                        val meaning = entryObj?.optString("m", "")?.trim()
+                            ?: obj.optString(k, "").trim()
+                        val fullSent = entryObj?.optString("s", "")?.trim().orEmpty()
                         val wordPart = k.substringBefore('|')
-                        if (k.contains('|') && isValidSingleWordHint(wordPart, v, "hi")) {
-                            contextHindiCache[k] = v
+                        if (k.contains('|') && isValidSingleWordHint(wordPart, meaning, "hi")) {
+                            contextHindiCache[k] = CachedContextEntry(meaning = meaning, fullSentence = fullSent)
                         } else {
                             purgedAny = true
                         }
@@ -709,7 +739,15 @@ class DictionaryRepository(private val context: Context) {
             }
             runCatching {
                 val cObj = JSONObject()
-                contextHindiCache.entries.take(800).forEach { (k, v) -> cObj.put(k, v) }
+                contextHindiCache.forEach { (k, entry) ->
+                    cObj.put(
+                        k,
+                        JSONObject().apply {
+                            put("m", entry.meaning)
+                            if (entry.fullSentence.isNotBlank()) put("s", entry.fullSentence)
+                        }
+                    )
+                }
                 val target = contextCacheFile()
                 val tmp = File(target.parentFile, "${target.name}.tmp")
                 tmp.writeText(cObj.toString(), Charsets.UTF_8)
@@ -742,7 +780,7 @@ class DictionaryRepository(private val context: Context) {
      * Extracts genuinely hard words from chapter text based on [learnerLevelName]
      * (real vocabulary difficulty — NOT raw character count!), skips proper nouns
      * (words that only ever appear capitalized), and resolves each word's Hindi meaning
-     * using its REAL containing sentence via non-AI Neural MT marker extraction!
+     * using its containing sentence via Google Translate neural MT marker extraction.
      */
     suspend fun extractAndFetchChapterHindiHints(
         chapterText: String,
@@ -778,7 +816,7 @@ class DictionaryRepository(private val context: Context) {
             val sent = com.pustak.reader.data.learning.EnglishHelper.extractContainingSentence(chapterText, word, maxLen = 220)
             sentenceByWord[word] = sent
             val cKey = contextCacheKey(word, sent)
-            val cachedCtx = contextHindiCache[cKey]
+            val cachedCtx = getContextCached(cKey)?.meaning
             if (!cachedCtx.isNullOrBlank() && isValidSingleWordHint(word, cachedCtx, "hi")) {
                 combined[word] = cachedCtx
             } else if (!offline.containsKey(word) && toFetch.size < maxOnlineCalls) {
@@ -800,7 +838,7 @@ class DictionaryRepository(private val context: Context) {
                         val raw = ctx?.contextualMeaning?.substringBefore('/')?.substringBefore(',')?.trim().orEmpty()
                         if (isValidSingleWordHint(word, raw, "hi")) {
                             if (ctx?.usedSentenceContext == true) {
-                                contextHindiCache[contextCacheKey(word, sent)] = raw
+                                putContextCached(contextCacheKey(word, sent), raw, ctx.fullSentenceTranslation)
                             } else {
                                 onlineHindiCache[word] = raw
                             }

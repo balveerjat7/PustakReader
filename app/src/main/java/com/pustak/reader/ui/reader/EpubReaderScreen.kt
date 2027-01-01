@@ -102,6 +102,7 @@ import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.local.BookmarkEntity
 import com.pustak.reader.data.local.HighlightEntity
 import com.pustak.reader.data.local.VocabEntryEntity
+import com.pustak.reader.data.local.upsertEnriched
 import com.pustak.reader.data.prefs.LearnerLevel
 import com.pustak.reader.data.prefs.ReaderFontFamily
 import com.pustak.reader.data.prefs.ReaderSettings
@@ -267,20 +268,28 @@ fun EpubReaderScreen(
     }
 
     LaunchedEffect(loadedChapterIndex, currentChapterIndex, chapterPlainText, learnerLevelName, settings.inlineHindiHintsEnabled) {
+        if (!settings.inlineHindiHintsEnabled) return@LaunchedEffect
         if (loadedChapterIndex != currentChapterIndex || chapterPlainText.length < 40) return@LaunchedEffect
         val targetIdx = currentChapterIndex
         val fetched = app.dictionaryRepository.extractAndFetchChapterHindiHints(
             chapterText = chapterPlainText,
             learnerLevelName = learnerLevelName,
-            maxOnlineCalls = if (settings.inlineHindiHintsEnabled) 26 else 14
+            maxOnlineCalls = 26
         )
+        if (currentChapterIndex == targetIdx) {
+            onlineHindiMap = fetched
+        }
+    }
+
+    LaunchedEffect(showKeywordsSheet, currentChapterIndex, chapterPlainText, learnerLevelName) {
+        if (!showKeywordsSheet || chapterPlainText.length < 40) return@LaunchedEffect
+        val targetIdx = currentChapterIndex
         val keywords = app.dictionaryRepository.buildOnlinePreReadKeywords(
             chapterText = chapterPlainText,
             learnerLevelName = learnerLevelName,
             limit = 10
         )
-        if (currentChapterIndex == targetIdx) {
-            onlineHindiMap = fetched
+        if (currentChapterIndex == targetIdx && keywords.isNotEmpty()) {
             onlineKeywords = keywords
         }
     }
@@ -358,8 +367,26 @@ fun EpubReaderScreen(
     val currentChapterTitle = metadata?.chapters?.getOrNull(currentChapterIndex)?.title ?: book.title
     val totalChapters = metadata?.chapters?.size ?: book.totalUnits.coerceAtLeast(1)
     val isCurrentBookmarked = bookmarks.any { it.unitIndex == currentChapterIndex }
-    val currentHighlightsMap = remember(highlights, currentChapterIndex) {
-        highlights.filter { it.unitIndex == currentChapterIndex }.associateBy { it.blockIndex }
+    val currentChapterHighlights = remember(highlights, currentChapterIndex) {
+        highlights.filter { it.unitIndex == currentChapterIndex }
+    }
+    val currentHighlightsMap = remember(currentChapterHighlights) {
+        currentChapterHighlights.groupBy { it.blockIndex }
+    }
+    val chapterHighlightsJson = remember(currentChapterHighlights) {
+        val arr = JSONArray()
+        currentChapterHighlights.forEach { hl ->
+            if (hl.selectedText.isNotBlank()) {
+                arr.put(
+                    JSONObject().apply {
+                        put("text", hl.selectedText)
+                        put("color", hl.colorHex)
+                        put("note", hl.note)
+                    }
+                )
+            }
+        }
+        arr.toString()
     }
 
     val haptic = LocalHapticFeedback.current
@@ -472,6 +499,7 @@ fun EpubReaderScreen(
                     hindiHintsJson = hindiHintsJson,
                     savedWordsJson = savedWordsJson,
                     paragraphHindiJson = paragraphHindiJson,
+                    highlightsJson = chapterHighlightsJson,
                     onScrollProgressChanged = { frac ->
                         scope.launch {
                             val pct = (((currentChapterIndex + frac) / totalChapters.coerceAtLeast(1)) * 100f)
@@ -553,13 +581,8 @@ fun EpubReaderScreen(
                 }
 
                 items(chapterBlocks, key = { "${currentChapterIndex}_${it.index}" }) { block ->
-                    val highlight = currentHighlightsMap[block.index]
-                    val bgModifier = if (highlight != null) {
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(HighlightColors.parseColor(highlight.colorHex, alpha = if (palette.isDark) 0.30f else 0.42f))
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                    } else Modifier
+                    val blockHighlights = currentHighlightsMap[block.index].orEmpty()
+                    val blockNotes = blockHighlights.filter { it.note.isNotBlank() }
 
                     val selectionTint = palette.accent.copy(alpha = if (palette.isDark) 0.42f else 0.28f)
                     val onSelectionComplete: (String) -> Unit = { selected ->
@@ -572,9 +595,7 @@ fun EpubReaderScreen(
                         showChrome = !showChrome
                     }
 
-                    val baseModifier = Modifier
-                        .fillMaxWidth()
-                        .then(bgModifier)
+                    val baseModifier = Modifier.fillMaxWidth()
 
                     when (block.type) {
                         BlockType.HEADING_1 -> WordSelectableText(
@@ -585,6 +606,8 @@ fun EpubReaderScreen(
                             fontSize = (settings.fontSizeSp + 5f).sp,
                             fontWeight = FontWeight.Bold,
                             lineHeight = ((settings.fontSizeSp + 5f) * 1.3f).sp,
+                            highlights = blockHighlights,
+                            isDarkTheme = palette.isDark,
                             modifier = baseModifier.padding(top = 8.dp),
                             onTap = onParagraphTap,
                             onSelectionComplete = onSelectionComplete
@@ -597,6 +620,8 @@ fun EpubReaderScreen(
                             fontSize = (settings.fontSizeSp + 2f).sp,
                             fontWeight = FontWeight.SemiBold,
                             lineHeight = ((settings.fontSizeSp + 2f) * 1.35f).sp,
+                            highlights = blockHighlights,
+                            isDarkTheme = palette.isDark,
                             modifier = baseModifier.padding(top = 6.dp),
                             onTap = onParagraphTap,
                             onSelectionComplete = onSelectionComplete
@@ -619,6 +644,8 @@ fun EpubReaderScreen(
                                     savedUnderlineColor = palette.accent,
                                     hintWords = blockHintWords,
                                     hintHighlightColor = palette.accent,
+                                    highlights = blockHighlights,
+                                    isDarkTheme = palette.isDark,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .drawBehind {
@@ -652,6 +679,15 @@ fun EpubReaderScreen(
                                         onStatusError = { msg -> paragraphHindiStatus = msg }
                                     )
                                 }
+                                blockNotes.forEach { hl ->
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "Note: ${hl.note}",
+                                        color = palette.mutedText,
+                                        fontSize = 12.sp,
+                                        fontStyle = FontStyle.Italic
+                                    )
+                                }
                             }
                         }
                         BlockType.LIST_ITEM -> {
@@ -670,6 +706,8 @@ fun EpubReaderScreen(
                                     savedUnderlineColor = palette.accent,
                                     hintWords = blockHintWords,
                                     hintHighlightColor = palette.accent,
+                                    highlights = blockHighlights,
+                                    isDarkTheme = palette.isDark,
                                     modifier = Modifier.fillMaxWidth(),
                                     onTap = onParagraphTap,
                                     onSelectionComplete = onSelectionComplete
@@ -693,6 +731,15 @@ fun EpubReaderScreen(
                                         onStatusError = { msg -> paragraphHindiStatus = msg }
                                     )
                                 }
+                                blockNotes.forEach { hl ->
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "Note: ${hl.note}",
+                                        color = palette.mutedText,
+                                        fontSize = 12.sp,
+                                        fontStyle = FontStyle.Italic
+                                    )
+                                }
                             }
                         }
                         BlockType.PARAGRAPH -> Column(modifier = baseModifier) {
@@ -710,6 +757,8 @@ fun EpubReaderScreen(
                                 savedUnderlineColor = palette.accent,
                                 hintWords = blockHintWords,
                                 hintHighlightColor = palette.accent,
+                                highlights = blockHighlights,
+                                isDarkTheme = palette.isDark,
                                 onTap = onParagraphTap,
                                 onSelectionComplete = onSelectionComplete
                             )
@@ -732,10 +781,10 @@ fun EpubReaderScreen(
                                     onStatusError = { msg -> paragraphHindiStatus = msg }
                                 )
                             }
-                            if (highlight != null && highlight.note.isNotBlank()) {
+                            blockNotes.forEach { hl ->
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Note: ${highlight.note}",
+                                    text = "Note: ${hl.note}",
                                     color = palette.mutedText,
                                     fontSize = 12.sp,
                                     fontStyle = FontStyle.Italic
@@ -1226,22 +1275,15 @@ fun EpubReaderScreen(
             onPronounce = { word -> tts.speakWord(word, slow = false) },
             onSaveWord = { result ->
                 scope.launch {
-                    val existing = app.database.vocabDao().findByWord(result.word)
-                    if (existing != null) {
-                        app.database.vocabDao().incrementLookupCount(result.word)
-                    } else {
-                        app.database.vocabDao().insert(
-                            VocabEntryEntity(
-                                word = result.word,
-                                phonetic = result.phonetic,
-                                partOfSpeech = result.partOfSpeech,
-                                definition = result.definition,
-                                hindiMeaning = result.hindiMeaning,
-                                sourceBookTitle = book.title,
-                                contextSentence = result.example
-                            )
-                        )
-                    }
+                    app.database.vocabDao().upsertEnriched(
+                        word = result.word,
+                        phonetic = result.phonetic,
+                        partOfSpeech = result.partOfSpeech,
+                        definition = result.definition,
+                        hindiMeaning = result.hindiMeaning,
+                        sourceBookTitle = book.title,
+                        contextSentence = result.example
+                    )
                 }
             },
             onDismiss = { showKeywordsSheet = false }
@@ -1287,22 +1329,15 @@ fun EpubReaderScreen(
             },
             onSaveVocabulary = { result ->
                 scope.launch {
-                    val existing = app.database.vocabDao().findByWord(result.word)
-                    if (existing != null) {
-                        app.database.vocabDao().incrementLookupCount(result.word)
-                    } else {
-                        app.database.vocabDao().insert(
-                            VocabEntryEntity(
-                                word = result.word,
-                                phonetic = result.phonetic,
-                                partOfSpeech = result.partOfSpeech,
-                                definition = result.definition,
-                                hindiMeaning = result.hindiMeaning,
-                                sourceBookTitle = book.title,
-                                contextSentence = actionTargetContextSentence.ifBlank { text }.take(220)
-                            )
-                        )
-                    }
+                    app.database.vocabDao().upsertEnriched(
+                        word = result.word,
+                        phonetic = result.phonetic,
+                        partOfSpeech = result.partOfSpeech,
+                        definition = result.definition,
+                        hindiMeaning = result.hindiMeaning,
+                        sourceBookTitle = book.title,
+                        contextSentence = actionTargetContextSentence.ifBlank { result.example }.ifBlank { text }
+                    )
                 }
             },
             onSaveHighlight = { selectedText, colorHex, note ->
@@ -1466,6 +1501,8 @@ private fun WordSelectableText(
     savedUnderlineColor: Color = Color(0xFF8C5A2B),
     hintWords: Set<String> = emptySet(),
     hintHighlightColor: Color = Color(0xFF2E6F5E),
+    highlights: List<HighlightEntity> = emptyList(),
+    isDarkTheme: Boolean = false,
     onTap: () -> Unit,
     onSelectionComplete: (String) -> Unit
 ) {
@@ -1474,7 +1511,18 @@ private fun WordSelectableText(
     var anchorRange by remember(text) { mutableStateOf<IntRange?>(null) }
     var selectedRange by remember(text) { mutableStateOf<IntRange?>(null) }
 
-    val annotated = remember(text, selectedRange, selectionColor, bionicEnabled, savedWords, savedUnderlineColor, hintWords, hintHighlightColor) {
+    val annotated = remember(
+        text,
+        selectedRange,
+        selectionColor,
+        bionicEnabled,
+        savedWords,
+        savedUnderlineColor,
+        hintWords,
+        hintHighlightColor,
+        highlights,
+        isDarkTheme
+    ) {
         val base = formatBionicText(
             text = text,
             enabled = bionicEnabled,
@@ -1484,14 +1532,50 @@ private fun WordSelectableText(
             hintHighlightColor = hintHighlightColor
         )
         val range = selectedRange
-        if (range == null || text.isEmpty()) {
+        if ((range == null && highlights.isEmpty()) || text.isEmpty()) {
             base
         } else {
-            val safeStart = range.first.coerceIn(0, text.lastIndex)
-            val safeEnd = (range.last + 1).coerceIn(safeStart, text.length)
             buildAnnotatedString {
                 append(base)
-                addStyle(SpanStyle(background = selectionColor), safeStart, safeEnd)
+                val hlAlpha = if (isDarkTheme) 0.36f else 0.45f
+                highlights.forEach { hl ->
+                    val hlColor = HighlightColors.parseColor(hl.colorHex, alpha = hlAlpha)
+                    val needle = hl.selectedText.replace(Regex("\\s+"), " ").trim()
+                    if (needle.isEmpty()) {
+                        addStyle(SpanStyle(background = hlColor), 0, text.length)
+                    } else {
+                        val pattern = if (Regex("^[A-Za-z0-9]+$").matches(needle)) {
+                            Regex("\\b${Regex.escape(needle)}\\b", RegexOption.IGNORE_CASE)
+                        } else {
+                            val escaped = needle.split(Regex("\\s+"))
+                                .filter { it.isNotEmpty() }
+                                .joinToString("\\s+") { Regex.escape(it) }
+                            Regex(escaped, RegexOption.IGNORE_CASE)
+                        }
+                        val match = pattern.find(text)
+                        if (match != null) {
+                            addStyle(
+                                SpanStyle(background = hlColor),
+                                match.range.first.coerceIn(0, text.length),
+                                (match.range.last + 1).coerceIn(0, text.length)
+                            )
+                        } else {
+                            val idx = text.indexOf(needle, ignoreCase = true)
+                            if (idx >= 0) {
+                                addStyle(
+                                    SpanStyle(background = hlColor),
+                                    idx.coerceIn(0, text.length),
+                                    (idx + needle.length).coerceIn(0, text.length)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (range != null) {
+                    val safeStart = range.first.coerceIn(0, text.lastIndex)
+                    val safeEnd = (range.last + 1).coerceIn(safeStart, text.length)
+                    addStyle(SpanStyle(background = selectionColor), safeStart, safeEnd)
+                }
             }
         }
     }
