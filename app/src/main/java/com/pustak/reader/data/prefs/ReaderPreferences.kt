@@ -51,7 +51,10 @@ data class ReaderSettings(
     val targetLanguageCode: String = "hi",
     val targetLanguageName: String = "Hindi",
     val externalDictionaries: List<CustomExternalDict> = emptyList(),
-    val defaultExternalDictId: String = ""
+    val defaultExternalDictId: String = "",
+    val dailyGoalMinutes: Int = 20,
+    val lastScannedFolderUri: String = "",
+    val useWebViewEpubRenderer: Boolean = true
 ) {
     val defaultExternalDict: CustomExternalDict?
         get() = externalDictionaries.firstOrNull { it.id == defaultExternalDictId }
@@ -70,6 +73,9 @@ class ReaderPreferences(private val context: Context) {
         val TARGET_LANG_NAME = stringPreferencesKey("target_lang_name")
         val EXTERNAL_DICTS_JSON = stringPreferencesKey("external_dicts_json")
         val DEFAULT_EXTERNAL_DICT_ID = stringPreferencesKey("default_external_dict_id")
+        val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
+        val LAST_SCANNED_FOLDER_URI = stringPreferencesKey("last_scanned_folder_uri")
+        val USE_WEBVIEW_EPUB = androidx.datastore.preferences.core.booleanPreferencesKey("use_webview_epub")
     }
 
     val settingsFlow: Flow<ReaderSettings> = context.readerDataStore.data.map { prefs ->
@@ -91,7 +97,10 @@ class ReaderPreferences(private val context: Context) {
             targetLanguageCode = prefs[Keys.TARGET_LANG_CODE] ?: "hi",
             targetLanguageName = prefs[Keys.TARGET_LANG_NAME] ?: "Hindi",
             externalDictionaries = externalDicts,
-            defaultExternalDictId = prefs[Keys.DEFAULT_EXTERNAL_DICT_ID].orEmpty()
+            defaultExternalDictId = prefs[Keys.DEFAULT_EXTERNAL_DICT_ID].orEmpty(),
+            dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 20).coerceIn(5, 240),
+            lastScannedFolderUri = prefs[Keys.LAST_SCANNED_FOLDER_URI].orEmpty(),
+            useWebViewEpubRenderer = prefs[Keys.USE_WEBVIEW_EPUB] ?: true
         )
     }
 
@@ -155,6 +164,18 @@ class ReaderPreferences(private val context: Context) {
 
     suspend fun setDefaultExternalDictionary(id: String) {
         context.readerDataStore.edit { it[Keys.DEFAULT_EXTERNAL_DICT_ID] = id }
+    }
+
+    suspend fun setDailyGoalMinutes(minutes: Int) {
+        context.readerDataStore.edit { it[Keys.DAILY_GOAL_MINUTES] = minutes.coerceIn(5, 240) }
+    }
+
+    suspend fun setLastScannedFolderUri(uri: String) {
+        context.readerDataStore.edit { it[Keys.LAST_SCANNED_FOLDER_URI] = uri }
+    }
+
+    suspend fun setUseWebViewEpubRenderer(useWebView: Boolean) {
+        context.readerDataStore.edit { it[Keys.USE_WEBVIEW_EPUB] = useWebView }
     }
 
     private fun encodeExternalDicts(list: List<CustomExternalDict>): String {

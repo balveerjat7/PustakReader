@@ -104,7 +104,8 @@ fun ReaderSettingsSheet(
     onFontSizeChange: (Float) -> Unit,
     onFontFamilyChange: (ReaderFontFamily) -> Unit,
     onLineSpacingChange: (Float) -> Unit,
-    onMarginChange: (Int) -> Unit
+    onMarginChange: (Int) -> Unit,
+    onRendererModeChange: ((Boolean) -> Unit)? = null
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -262,6 +263,29 @@ fun ReaderSettingsSheet(
                     onValueChange = { onMarginChange(it.toInt()) },
                     valueRange = 10f..44f
                 )
+
+                if (onRendererModeChange != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("EPUB Renderer", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = settings.useWebViewEpubRenderer,
+                            onClick = { onRendererModeChange(true) },
+                            label = { Text("Rich HTML (CSS/Images)") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = !settings.useWebViewEpubRenderer,
+                            onClick = { onRendererModeChange(false) },
+                            label = { Text("Classic Native") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
@@ -974,7 +998,7 @@ fun WordActionSheet(
                         ) {
                             Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Translate Inline", maxLines = 1)
+                            Text("Translate Online", maxLines = 1)
                         }
 
                         Button(

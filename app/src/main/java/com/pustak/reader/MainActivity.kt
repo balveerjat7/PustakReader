@@ -1,6 +1,7 @@
 package com.pustak.reader
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -25,13 +26,18 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.pustak.reader.data.book.ImportOutcome
+import com.pustak.reader.data.book.ScannedBookCandidate
 import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.data.prefs.ReaderThemeMode
+import com.pustak.reader.data.stats.ReadingStatsHelper
+import com.pustak.reader.ui.library.FolderScanDialog
 import com.pustak.reader.ui.library.LibraryScreen
 import com.pustak.reader.ui.library.VocabularyScreen
 import com.pustak.reader.ui.reader.EpubReaderScreen
 import com.pustak.reader.ui.reader.PdfReaderScreen
+import com.pustak.reader.ui.stats.StatsScreen
 import com.pustak.reader.ui.theme.PustakTheme
 import kotlinx.coroutines.launch
 
@@ -52,48 +58,105 @@ class MainActivity : ComponentActivity() {
 
             val books by app.database.bookDao().observeAllBooks().collectAsState(initial = emptyList())
             val vocabEntries by app.database.vocabDao().observeAll().collectAsState(initial = emptyList())
+            val dailySummaries by app.database.readingStatsDao().observeDailySummaries().collectAsState(initial = emptyList())
+            val recentSessions by app.database.readingStatsDao().observeRecentSessions().collectAsState(initial = emptyList())
+
+            val computedStats = remember(dailySummaries, settings.dailyGoalMinutes) {
+                ReadingStatsHelper.compute(dailySummaries, settings.dailyGoalMinutes)
+            }
+
+            var scannedCandidates by remember { mutableStateOf<List<ScannedBookCandidate>?>(null) }
+            var importProgressText by remember { mutableStateOf<String?>(null) }
+            var bookPendingRelink by remember { mutableStateOf<BookEntity?>(null) }
 
             // Seed sample book on first launch
             LaunchedEffect(Unit) {
                 app.bookImporter.ensureSampleBook()
             }
 
-            // Handle opening EPUB/PDF directly from a file manager
-            LaunchedEffect(initialViewUri) {
-                if (initialViewUri != null) {
-                    app.bookImporter.importFromUri(initialViewUri)
-                        .onSuccess { imported ->
-                            navController.navigate("reader/${imported.id}")
-                        }
-                        .onFailure { err ->
-                            Toast.makeText(
-                                this@MainActivity,
-                                err.message ?: "Failed to open file",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
+            // Generate covers for previously imported PDFs that lack a cover thumbnail
+            LaunchedEffect(books) {
+                if (books.any { it.format.equals("PDF", ignoreCase = true) && it.coverPath.isNullOrBlank() }) {
+                    app.bookImporter.backfillMissingPdfCovers(books)
                 }
             }
 
-            val importLauncher = rememberLauncherForActivityResult(
+            // Handle opening EPUB/PDF directly from a file manager
+            LaunchedEffect(initialViewUri) {
+                if (initialViewUri != null) {
+                    when (val outcome = app.bookImporter.importFromUri(initialViewUri)) {
+                        is ImportOutcome.Added -> navController.navigate("reader/${outcome.book.id}")
+                        is ImportOutcome.Duplicate -> navController.navigate("reader/${outcome.existing.id}")
+                        is ImportOutcome.Failed -> {
+                            Toast.makeText(this@MainActivity, outcome.error, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+
+            fun runBulkImport(uris: List<Uri>) {
+                if (uris.isEmpty()) return
+                scope.launch {
+                    importProgressText = "Importing 0 / ${uris.size}..."
+                    val summary = app.bookImporter.importBulk(uris) { done, total ->
+                        importProgressText = "Importing $done / $total..."
+                    }
+                    importProgressText = null
+                    val msg = buildString {
+                        append("${summary.added} added")
+                        if (summary.duplicates > 0) append(" • ${summary.duplicates} duplicate${if (summary.duplicates > 1) "s" else ""} skipped")
+                        if (summary.failed > 0) append(" • ${summary.failed} failed")
+                    }
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+
+            fun scanFolder(treeUri: Uri) {
+                scope.launch {
+                    importProgressText = "Scanning folder for EPUB & PDF..."
+                    val found = app.bookImporter.scanFolderForBooks(treeUri)
+                    importProgressText = null
+                    scannedCandidates = found
+                }
+            }
+
+            // Bulk multi-file picker
+            val bulkImportLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenMultipleDocuments()
+            ) { uris ->
+                runBulkImport(uris)
+            }
+
+            // Folder scan picker
+            val folderScanLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocumentTree()
+            ) { treeUri ->
+                if (treeUri != null) {
+                    runCatching {
+                        contentResolver.takePersistableUriPermission(
+                            treeUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    scope.launch { app.preferences.setLastScannedFolderUri(treeUri.toString()) }
+                    scanFolder(treeUri)
+                }
+            }
+
+            // Missing file relink picker
+            val relinkLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
-                if (uri != null) {
+                val target = bookPendingRelink
+                bookPendingRelink = null
+                if (uri != null && target != null) {
                     scope.launch {
-                        app.bookImporter.importFromUri(uri)
-                            .onSuccess { book ->
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Added \"${book.title}\"",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                        app.bookImporter.relinkBook(target, uri)
+                            .onSuccess {
+                                Toast.makeText(this@MainActivity, "Relinked \"${target.title}\"", Toast.LENGTH_SHORT).show()
                             }
                             .onFailure { err ->
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    err.message ?: "Could not import book",
-                                    Toast.LENGTH_LONG
-                                ).show()
+                                Toast.makeText(this@MainActivity, err.message ?: "Relink failed", Toast.LENGTH_LONG).show()
                             }
                     }
                 }
@@ -107,8 +170,12 @@ class MainActivity : ComponentActivity() {
                     composable("library") {
                         LibraryScreen(
                             books = books,
-                            onImportClick = {
-                                importLauncher.launch(
+                            currentStreakDays = computedStats.currentStreak,
+                            todaySeconds = computedStats.todaySeconds,
+                            hasSavedFolder = settings.lastScannedFolderUri.isNotBlank(),
+                            importProgressText = importProgressText,
+                            onImportFilesClick = {
+                                bulkImportLauncher.launch(
                                     arrayOf(
                                         "application/epub+zip",
                                         "application/pdf",
@@ -116,8 +183,29 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             },
+                            onScanFolderClick = {
+                                folderScanLauncher.launch(null)
+                            },
+                            onRescanFolderClick = {
+                                val saved = settings.lastScannedFolderUri
+                                if (saved.isNotBlank()) {
+                                    scanFolder(Uri.parse(saved))
+                                } else {
+                                    folderScanLauncher.launch(null)
+                                }
+                            },
                             onOpenBook = { book ->
                                 navController.navigate("reader/${book.id}")
+                            },
+                            onRelinkBook = { book ->
+                                bookPendingRelink = book
+                                relinkLauncher.launch(
+                                    arrayOf(
+                                        "application/epub+zip",
+                                        "application/pdf",
+                                        "application/octet-stream"
+                                    )
+                                )
                             },
                             onDeleteBook = { book ->
                                 scope.launch {
@@ -127,6 +215,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenVocabulary = {
                                 navController.navigate("vocabulary")
+                            },
+                            onOpenStats = {
+                                navController.navigate("stats")
                             }
                         )
                     }
@@ -173,6 +264,33 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+
+                    composable("stats") {
+                        StatsScreen(
+                            dailySummaries = dailySummaries,
+                            recentSessions = recentSessions,
+                            dailyGoalMinutes = settings.dailyGoalMinutes,
+                            onDailyGoalChange = { mins ->
+                                scope.launch { app.preferences.setDailyGoalMinutes(mins) }
+                            },
+                            onOpenBook = { bookId ->
+                                navController.navigate("reader/$bookId")
+                            },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                }
+
+                // Folder Scan Preview Dialog
+                scannedCandidates?.let { found ->
+                    FolderScanDialog(
+                        candidates = found,
+                        onConfirmImport = { selected ->
+                            scannedCandidates = null
+                            runBulkImport(selected.map { it.uri })
+                        },
+                        onDismiss = { scannedCandidates = null }
+                    )
                 }
             }
         }

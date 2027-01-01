@@ -9,15 +9,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,12 +29,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.FormatSize
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,34 +48,46 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pustak.reader.PustakApplication
+import com.pustak.reader.data.book.NormalizedRect
+import com.pustak.reader.data.book.PdfTextExtractor
+import com.pustak.reader.data.book.PdfWordBox
 import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.local.BookmarkEntity
+import com.pustak.reader.data.local.HighlightEntity
 import com.pustak.reader.data.local.VocabEntryEntity
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.data.prefs.ReaderThemeMode
+import com.pustak.reader.ui.stats.TrackReadingSession
+import com.pustak.reader.ui.theme.HighlightColors
 import com.pustak.reader.ui.theme.toPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.hypot
 
 @Composable
 fun PdfReaderScreen(
@@ -82,6 +97,7 @@ fun PdfReaderScreen(
     val context = LocalContext.current
     val app = context.applicationContext as PustakApplication
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
 
     val settings by app.preferences.settingsFlow.collectAsState(initial = ReaderSettings())
     val palette = settings.themeMode.toPalette()
@@ -96,6 +112,17 @@ fun PdfReaderScreen(
     var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isRendering by remember { mutableStateOf(true) }
 
+    // Cache PdfBox word coordinates per page for instant hold-and-drag selection
+    val wordCache = remember(book.filePath) { mutableStateMapOf<Int, List<PdfWordBox>>() }
+    var currentPageWords by remember { mutableStateOf<List<PdfWordBox>>(emptyList()) }
+    var anchorWordIndex by remember { mutableStateOf<Int?>(null) }
+    var selectedWordRange by remember { mutableStateOf<IntRange?>(null) }
+
+    // Pending lookup payload from drag selection
+    var lookupText by remember { mutableStateOf<String?>(null) }
+    var lookupWord by remember { mutableStateOf("") }
+    var lookupBoundsSerialized by remember { mutableStateOf("") }
+
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
@@ -103,7 +130,13 @@ fun PdfReaderScreen(
     var showChrome by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showAnnotationsSheet by remember { mutableStateOf(false) }
-    var showLookupSheet by remember { mutableStateOf(false) }
+
+    // Track reading session automatically
+    TrackReadingSession(
+        bookId = book.id,
+        currentUnit = currentPageIndex,
+        statsDao = app.database.readingStatsDao()
+    )
 
     // Open PdfRenderer safely
     DisposableEffect(book.filePath) {
@@ -122,13 +155,16 @@ fun PdfReaderScreen(
         }
     }
 
-    // Render current page and save progress
+    // Render current page, save progress, and extract text-layer words via PdfBox
     LaunchedEffect(pdfRenderer, currentPageIndex) {
         val renderer = pdfRenderer ?: return@LaunchedEffect
         isRendering = true
         scale = 1f
         offsetX = 0f
         offsetY = 0f
+        anchorWordIndex = null
+        selectedWordRange = null
+
         val bitmap = withContext(Dispatchers.IO) {
             runCatching {
                 renderer.openPage(currentPageIndex).use { page ->
@@ -152,6 +188,16 @@ fun PdfReaderScreen(
             scrollFraction = 0f,
             progressPercent = pct
         )
+
+        // Extract text layer asynchronously (non-blocking)
+        val cached = wordCache[currentPageIndex]
+        if (cached != null) {
+            currentPageWords = cached
+        } else {
+            val extracted = PdfTextExtractor.extractPageWords(File(book.filePath), currentPageIndex)
+            wordCache[currentPageIndex] = extracted
+            currentPageWords = extracted
+        }
     }
 
     val pdfColorFilter = remember(settings.themeMode) {
@@ -181,15 +227,14 @@ fun PdfReaderScreen(
     }
 
     val isCurrentBookmarked = bookmarks.any { it.unitIndex == currentPageIndex }
+    val pageHighlights = remember(highlights, currentPageIndex) {
+        highlights.filter { it.unitIndex == currentPageIndex && it.normalizedBounds.isNotBlank() }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { showChrome = !showChrome }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     val newScale = (scale * zoom).coerceIn(1f, 4f)
@@ -202,23 +247,115 @@ fun PdfReaderScreen(
                         offsetY = 0f
                     }
                 }
-            }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        if (renderedBitmap != null) {
-            Image(
-                bitmap = renderedBitmap!!.asImageBitmap(),
-                contentDescription = "PDF Page ${currentPageIndex + 1}",
-                contentScale = ContentScale.Fit,
-                colorFilter = pdfColorFilter,
+        val bmp = renderedBitmap
+        if (bmp != null) {
+            val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1)
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .aspectRatio(aspect)
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale
                         translationX = offsetX
                         translationY = offsetY
                     }
-            )
+                    .pointerInput(currentPageWords) {
+                        detectTapGestures(
+                            onTap = { showChrome = !showChrome }
+                        )
+                    }
+                    .pointerInput(currentPageWords) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { offset ->
+                                if (currentPageWords.isEmpty()) return@detectDragGesturesAfterLongPress
+                                val normX = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val normY = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val idx = findNearestWordIndex(currentPageWords, normX, normY)
+                                if (idx != null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    anchorWordIndex = idx
+                                    selectedWordRange = idx..idx
+                                }
+                            },
+                            onDrag = { change, _ ->
+                                val anchor = anchorWordIndex ?: return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                val normX = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val normY = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val targetIdx = findNearestWordIndex(currentPageWords, normX, normY)
+                                if (targetIdx != null) {
+                                    val s = minOf(anchor, targetIdx)
+                                    val e = maxOf(anchor, targetIdx)
+                                    selectedWordRange = s..e
+                                }
+                            },
+                            onDragEnd = {
+                                val range = selectedWordRange
+                                anchorWordIndex = null
+                                selectedWordRange = null
+                                if (range != null && currentPageWords.isNotEmpty()) {
+                                    val pickedWords = currentPageWords.subList(
+                                        range.first.coerceIn(0, currentPageWords.lastIndex),
+                                        (range.last + 1).coerceIn(0, currentPageWords.size)
+                                    )
+                                    val text = pickedWords.joinToString(" ") { it.text }.trim()
+                                    if (text.isNotBlank()) {
+                                        lookupWord = text
+                                        lookupText = text
+                                        lookupBoundsSerialized = PdfTextExtractor.serializeRects(
+                                            pickedWords.map { it.rect }
+                                        )
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                anchorWordIndex = null
+                                selectedWordRange = null
+                            }
+                        )
+                    }
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "PDF Page ${currentPageIndex + 1}",
+                    contentScale = ContentScale.FillBounds,
+                    colorFilter = pdfColorFilter,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Saved persistent highlights + live drag selection overlay
+                val liveTint = palette.accent.copy(alpha = 0.35f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Persistent saved highlights
+                    pageHighlights.forEach { hl ->
+                        val color = HighlightColors.parseColor(hl.colorHex, alpha = if (palette.isDark) 0.32f else 0.42f)
+                        PdfTextExtractor.deserializeRects(hl.normalizedBounds).forEach { r ->
+                            drawRect(
+                                color = color,
+                                topLeft = Offset(r.left * size.width, r.top * size.height),
+                                size = Size((r.right - r.left) * size.width, (r.bottom - r.top) * size.height)
+                            )
+                        }
+                    }
+
+                    // Active drag selection
+                    val range = selectedWordRange
+                    if (range != null && currentPageWords.isNotEmpty()) {
+                        for (i in range.first.coerceIn(0, currentPageWords.lastIndex)..range.last.coerceIn(0, currentPageWords.lastIndex)) {
+                            val r = currentPageWords[i].rect
+                            drawRect(
+                                color = liveTint,
+                                topLeft = Offset(r.left * size.width, r.top * size.height),
+                                size = Size((r.right - r.left) * size.width, (r.bottom - r.top) * size.height)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         if (isRendering) {
@@ -259,17 +396,22 @@ fun PdfReaderScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val textHint = if (currentPageWords.isNotEmpty()) "Hold & drag to select" else "Page view"
                         Text(
-                            text = "Page ${currentPageIndex + 1} of $pageCount",
+                            text = "Page ${currentPageIndex + 1}/$pageCount • $textHint",
                             color = palette.mutedText,
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    // Dictionary & Translate Tool
-                    IconButton(onClick = { showLookupSheet = true }) {
-                        Icon(Icons.Default.MenuBook, contentDescription = "Dictionary & Translate", tint = palette.text)
+                    IconButton(onClick = {
+                        lookupWord = ""
+                        lookupBoundsSerialized = ""
+                        lookupText = ""
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Dictionary & Translate", tint = palette.text)
                     }
-                    // Bookmark Toggle
                     IconButton(
                         onClick = {
                             scope.launch {
@@ -296,11 +438,9 @@ fun PdfReaderScreen(
                             tint = if (isCurrentBookmarked) palette.accent else palette.text
                         )
                     }
-                    // Bookmarks List
                     IconButton(onClick = { showAnnotationsSheet = true }) {
-                        Icon(Icons.Default.Bookmarks, contentDescription = "Bookmarks", tint = palette.text)
+                        Icon(Icons.Default.Bookmarks, contentDescription = "Bookmarks & Highlights", tint = palette.text)
                     }
-                    // Theme Selector
                     IconButton(onClick = { showSettingsSheet = true }) {
                         Icon(Icons.Default.FormatSize, contentDescription = "Theme", tint = palette.text)
                     }
@@ -382,15 +522,16 @@ fun PdfReaderScreen(
         )
     }
 
-    if (showLookupSheet) {
+    lookupText?.let { text ->
         WordActionSheet(
-            initialText = "",
+            initialText = text,
+            initialWord = lookupWord,
             dictionaryRepository = app.dictionaryRepository,
             targetLanguageCode = settings.targetLanguageCode,
             targetLanguageName = settings.targetLanguageName,
             savedExternalDicts = settings.externalDictionaries,
             defaultExternalDictId = settings.defaultExternalDictId,
-            showHighlightTab = false,
+            showHighlightTab = text.isNotBlank(),
             onLanguageSelected = { code, name ->
                 scope.launch { app.preferences.setTargetLanguage(code, name) }
             },
@@ -408,6 +549,22 @@ fun PdfReaderScreen(
                     )
                 }
             },
+            onSaveHighlight = { selectedText, colorHex, note ->
+                scope.launch {
+                    app.database.annotationDao().insertHighlight(
+                        HighlightEntity(
+                            bookId = book.id,
+                            unitIndex = currentPageIndex,
+                            blockIndex = 0,
+                            selectedText = selectedText,
+                            colorHex = colorHex,
+                            note = note,
+                            normalizedBounds = lookupBoundsSerialized
+                        )
+                    )
+                    Toast.makeText(context, "PDF highlight saved", Toast.LENGTH_SHORT).show()
+                }
+            },
             onAddExternalDict = { dict, setAsDefault ->
                 scope.launch { app.preferences.addExternalDictionary(dict, setAsDefault) }
             },
@@ -417,7 +574,35 @@ fun PdfReaderScreen(
             onSetDefaultExternalDict = { id ->
                 scope.launch { app.preferences.setDefaultExternalDictionary(id) }
             },
-            onDismiss = { showLookupSheet = false }
+            onDismiss = {
+                lookupText = null
+                lookupWord = ""
+                lookupBoundsSerialized = ""
+            }
         )
     }
+}
+
+private fun findNearestWordIndex(words: List<PdfWordBox>, normX: Float, normY: Float): Int? {
+    if (words.isEmpty()) return null
+    // First try exact hit inside word rect
+    words.forEach { w ->
+        val r = w.rect
+        if (normX in (r.left - 0.008f)..(r.right + 0.008f) && normY in (r.top - 0.006f)..(r.bottom + 0.006f)) {
+            return w.index
+        }
+    }
+    // Otherwise nearest word center within reasonable touch distance
+    var bestIdx: Int? = null
+    var bestDist = 0.12f
+    words.forEach { w ->
+        val cx = (w.rect.left + w.rect.right) / 2f
+        val cy = (w.rect.top + w.rect.bottom) / 2f
+        val dist = hypot(normX - cx, normY - cy)
+        if (dist < bestDist) {
+            bestDist = dist
+            bestIdx = w.index
+        }
+    }
+    return bestIdx
 }

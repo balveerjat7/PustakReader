@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,18 +25,28 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.LibraryAdd
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -67,7 +78,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pustak.reader.data.book.ScannedBookCandidate
 import com.pustak.reader.data.local.BookEntity
+import com.pustak.reader.data.stats.ReadingStatsHelper
 import java.io.File
 import kotlin.math.abs
 
@@ -82,15 +95,25 @@ enum class LibraryFilter(val label: String) {
 @Composable
 fun LibraryScreen(
     books: List<BookEntity>,
-    onImportClick: () -> Unit,
+    currentStreakDays: Int = 0,
+    todaySeconds: Long = 0L,
+    hasSavedFolder: Boolean = false,
+    importProgressText: String? = null,
+    onImportFilesClick: () -> Unit,
+    onScanFolderClick: () -> Unit,
+    onRescanFolderClick: () -> Unit,
     onOpenBook: (BookEntity) -> Unit,
+    onRelinkBook: (BookEntity) -> Unit,
     onDeleteBook: (BookEntity) -> Unit,
-    onOpenVocabulary: () -> Unit
+    onOpenVocabulary: () -> Unit,
+    onOpenStats: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var isGridView by remember { mutableStateOf(true) }
     var bookToDelete by remember { mutableStateOf<BookEntity?>(null) }
+    var missingFileBook by remember { mutableStateOf<BookEntity?>(null) }
+    var showImportMenu by remember { mutableStateOf(false) }
 
     val filteredBooks = remember(books, searchQuery, selectedFilter) {
         books.filter { book ->
@@ -108,7 +131,16 @@ fun LibraryScreen(
     }
 
     val continueBook = remember(books) {
-        books.filter { it.lastReadAt > 0L }.maxByOrNull { it.lastReadAt } ?: books.firstOrNull()
+        books.filter { it.lastReadAt > 0L && File(it.filePath).exists() }.maxByOrNull { it.lastReadAt }
+            ?: books.firstOrNull { File(it.filePath).exists() }
+    }
+
+    fun handleBookClick(book: BookEntity) {
+        if (File(book.filePath).exists()) {
+            onOpenBook(book)
+        } else {
+            missingFileBook = book
+        }
     }
 
     Scaffold(
@@ -130,15 +162,21 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenStats) {
+                        Icon(
+                            imageVector = Icons.Default.BarChart,
+                            contentDescription = "Reading Stats"
+                        )
+                    }
                     IconButton(onClick = onOpenVocabulary) {
                         Icon(
-                            imageVector = Icons.Default.MenuBook,
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
                             contentDescription = "Saved Vocabulary"
                         )
                     }
                     IconButton(onClick = { isGridView = !isGridView }) {
                         Icon(
-                            imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
+                            imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
                             contentDescription = "Toggle Layout"
                         )
                     }
@@ -149,13 +187,46 @@ fun LibraryScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onImportClick,
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Import Book") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
+            Box {
+                ExtendedFloatingActionButton(
+                    onClick = { showImportMenu = true },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("Import") },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+                DropdownMenu(
+                    expanded = showImportMenu,
+                    onDismissRequest = { showImportMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Pick Files (Bulk Import)") },
+                        leadingIcon = { Icon(Icons.Default.LibraryAdd, contentDescription = null) },
+                        onClick = {
+                            showImportMenu = false
+                            onImportFilesClick()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Scan Folder") },
+                        leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null) },
+                        onClick = {
+                            showImportMenu = false
+                            onScanFolderClick()
+                        }
+                    )
+                    if (hasSavedFolder) {
+                        DropdownMenuItem(
+                            text = { Text("Rescan Last Folder") },
+                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                            onClick = {
+                                showImportMenu = false
+                                onRescanFolderClick()
+                            }
+                        )
+                    }
+                }
+            }
         }
     ) { innerPadding ->
         Column(
@@ -164,6 +235,25 @@ fun LibraryScreen(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            if (!importProgressText.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = importProgressText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             // Search Bar
             OutlinedTextField(
                 value = searchQuery,
@@ -200,11 +290,14 @@ fun LibraryScreen(
                 }
             }
 
-            // Continue Reading Hero Card (when no search active)
+            // Continue Reading Hero Card with Streak Badge
             if (searchQuery.isBlank() && selectedFilter == LibraryFilter.ALL && continueBook != null) {
                 ContinueReadingCard(
                     book = continueBook,
-                    onClick = { onOpenBook(continueBook) },
+                    currentStreakDays = currentStreakDays,
+                    todaySeconds = todaySeconds,
+                    onClick = { handleBookClick(continueBook) },
+                    onStatsClick = onOpenStats,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -231,7 +324,7 @@ fun LibraryScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Tap Import Book to add EPUB or PDF files.",
+                            text = "Tap Import to pick EPUB/PDF files or scan a folder.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                         )
@@ -245,9 +338,11 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(filteredBooks, key = { it.id }) { book ->
+                        val isMissing = !File(book.filePath).exists()
                         BookGridCard(
                             book = book,
-                            onClick = { onOpenBook(book) },
+                            isMissing = isMissing,
+                            onClick = { handleBookClick(book) },
                             onDeleteClick = { bookToDelete = book }
                         )
                     }
@@ -258,9 +353,11 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filteredBooks, key = { it.id }) { book ->
+                        val isMissing = !File(book.filePath).exists()
                         BookListRow(
                             book = book,
-                            onClick = { onOpenBook(book) },
+                            isMissing = isMissing,
+                            onClick = { handleBookClick(book) },
                             onDeleteClick = { bookToDelete = book }
                         )
                     }
@@ -269,11 +366,12 @@ fun LibraryScreen(
         }
     }
 
+    // Delete Confirmation Dialog
     bookToDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { bookToDelete = null },
             title = { Text("Remove Book") },
-            text = { Text("Delete \"${target.title}\" along with its bookmarks and highlights?") },
+            text = { Text("Delete \"${target.title}\" along with its bookmarks, highlights, and reading stats?") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -291,12 +389,149 @@ fun LibraryScreen(
             }
         )
     }
+
+    // Missing File Recovery Dialog
+    missingFileBook?.let { target ->
+        AlertDialog(
+            onDismissRequest = { missingFileBook = null },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Book File Missing") },
+            text = {
+                Text(
+                    "\"${target.title}\" could not be found on disk. Relink the file to keep all your reading progress, bookmarks, and highlights intact."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val book = target
+                        missingFileBook = null
+                        onRelinkBook(book)
+                    }
+                ) { Text("Relink File") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            onDeleteBook(target)
+                            missingFileBook = null
+                        }
+                    ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { missingFileBook = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun FolderScanDialog(
+    candidates: List<ScannedBookCandidate>,
+    onConfirmImport: (List<ScannedBookCandidate>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedUris by remember(candidates) {
+        mutableStateOf(candidates.map { it.uri }.toSet())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Found ${candidates.size} Books", style = MaterialTheme.typography.titleMedium)
+                TextButton(
+                    onClick = {
+                        selectedUris = if (selectedUris.size == candidates.size) emptySet()
+                        else candidates.map { it.uri }.toSet()
+                    }
+                ) {
+                    Text(if (selectedUris.size == candidates.size) "None" else "All")
+                }
+            }
+        },
+        text = {
+            if (candidates.isEmpty()) {
+                Text("No EPUB or PDF files found in the selected folder.")
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(candidates, key = { it.uri.toString() }) { item ->
+                        val checked = selectedUris.contains(item.uri)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    selectedUris = if (checked) selectedUris - item.uri else selectedUris + item.uri
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = {
+                                    selectedUris = if (it) selectedUris + item.uri else selectedUris - item.uri
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.displayName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.format} • ${formatFileSize(item.sizeBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val chosen = candidates.filter { selectedUris.contains(it.uri) }
+                    onConfirmImport(chosen)
+                },
+                enabled = selectedUris.isNotEmpty()
+            ) {
+                Text("Import (${selectedUris.size})")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "Unknown"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "%.0f KB".format(kb)
+    return "%.1f MB".format(kb / 1024.0)
 }
 
 @Composable
 private fun ContinueReadingCard(
     book: BookEntity,
+    currentStreakDays: Int,
+    todaySeconds: Long,
     onClick: () -> Unit,
+    onStatsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -321,13 +556,45 @@ private fun ContinueReadingCard(
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (book.lastReadAt > 0L) "CONTINUE READING" else "READY TO READ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (book.lastReadAt > 0L) "CONTINUE READING" else "READY TO READ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    if (currentStreakDays > 0 || todaySeconds > 0L) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.clickable(onClick = onStatsClick)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "${currentStreakDays}d • ${ReadingStatsHelper.formatDuration(todaySeconds)}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = book.title,
@@ -369,6 +636,7 @@ private fun ContinueReadingCard(
 @Composable
 private fun BookGridCard(
     book: BookEntity,
+    isMissing: Boolean,
     onClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -403,6 +671,23 @@ private fun BookGridCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+                if (isMissing) {
+                    Surface(
+                        color = Color(0xFFB3261E),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = "Missing",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -418,9 +703,9 @@ private fun BookGridCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = book.author,
+                        text = if (isMissing) "Tap to relink file" else book.author,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -459,6 +744,7 @@ private fun BookGridCard(
 @Composable
 private fun BookListRow(
     book: BookEntity,
+    isMissing: Boolean,
     onClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -492,9 +778,9 @@ private fun BookListRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${book.author} • ${book.format}",
+                    text = if (isMissing) "File missing • Tap to relink" else "${book.author} • ${book.format}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
                 Spacer(Modifier.height(6.dp))

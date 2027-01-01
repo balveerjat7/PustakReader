@@ -23,7 +23,8 @@ data class BookEntity(
     val progressPercent: Int = 0,
     val fileSizeBytes: Long = 0L,
     val addedAt: Long = System.currentTimeMillis(),
-    val lastReadAt: Long = 0L
+    val lastReadAt: Long = 0L,
+    val fileHash: String = "" // SHA-256 hash for duplicate detection
 )
 
 @Entity(
@@ -67,7 +68,8 @@ data class HighlightEntity(
     val selectedText: String,
     val colorHex: String = "#FFE082",
     val note: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val normalizedBounds: String = "" // Semicolon-separated "l,t,r,b" normalized rects for PDF highlights
 )
 
 @Entity(
@@ -83,4 +85,28 @@ data class VocabEntryEntity(
     val hindiMeaning: String = "",
     val sourceBookTitle: String = "",
     val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "reading_sessions",
+    foreignKeys = [
+        ForeignKey(
+            entity = BookEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["bookId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("bookId"), Index("dateKey")]
+)
+data class ReadingSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bookId: Long,
+    val dateKey: String, // "YYYY-MM-DD"
+    val startedAt: Long,
+    val endedAt: Long,
+    val durationSeconds: Long,
+    val startUnit: Int = 0,
+    val endUnit: Int = 0,
+    val unitsCompleted: Int = 0
 )

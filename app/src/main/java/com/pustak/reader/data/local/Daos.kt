@@ -8,16 +8,45 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class DailyReadingSummary(
+    val dateKey: String,
+    val totalSeconds: Long,
+    val totalUnits: Int
+)
+
+data class SessionWithBook(
+    val id: Long,
+    val bookId: Long,
+    val bookTitle: String,
+    val bookFormat: String,
+    val dateKey: String,
+    val startedAt: Long,
+    val endedAt: Long,
+    val durationSeconds: Long,
+    val startUnit: Int,
+    val endUnit: Int,
+    val unitsCompleted: Int
+)
+
 @Dao
 interface BookDao {
     @Query("SELECT * FROM books ORDER BY CASE WHEN lastReadAt > 0 THEN lastReadAt ELSE addedAt END DESC")
     fun observeAllBooks(): Flow<List<BookEntity>>
+
+    @Query("SELECT * FROM books")
+    suspend fun getAllBooksOnce(): List<BookEntity>
 
     @Query("SELECT * FROM books WHERE id = :bookId LIMIT 1")
     fun observeBook(bookId: Long): Flow<BookEntity?>
 
     @Query("SELECT * FROM books WHERE id = :bookId LIMIT 1")
     suspend fun getBookById(bookId: Long): BookEntity?
+
+    @Query("SELECT * FROM books WHERE fileHash = :hash AND fileHash != '' LIMIT 1")
+    suspend fun findByHash(hash: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE fileSizeBytes = :size AND title = :title LIMIT 1")
+    suspend fun findBySizeAndTitle(size: Long, title: String): BookEntity?
 
     @Query("SELECT COUNT(*) FROM books")
     suspend fun getBookCount(): Int
@@ -27,6 +56,20 @@ interface BookDao {
 
     @Update
     suspend fun updateBook(book: BookEntity)
+
+    @Query(
+        "UPDATE books SET filePath = :filePath, coverPath = :coverPath, " +
+            "fileSizeBytes = :fileSizeBytes, fileHash = :fileHash, totalUnits = :totalUnits " +
+            "WHERE id = :bookId"
+    )
+    suspend fun relinkBookFile(
+        bookId: Long,
+        filePath: String,
+        coverPath: String?,
+        fileSizeBytes: Long,
+        fileHash: String,
+        totalUnits: Int
+    )
 
     @Query(
         "UPDATE books SET currentUnit = :unit, currentScrollFraction = :scrollFraction, " +
@@ -84,4 +127,24 @@ interface VocabDao {
 
     @Delete
     suspend fun delete(entry: VocabEntryEntity)
+}
+
+@Dao
+interface ReadingStatsDao {
+    @Insert
+    suspend fun insertSession(session: ReadingSessionEntity): Long
+
+    @Query(
+        "SELECT dateKey, SUM(durationSeconds) AS totalSeconds, SUM(unitsCompleted) AS totalUnits " +
+            "FROM reading_sessions GROUP BY dateKey ORDER BY dateKey DESC"
+    )
+    fun observeDailySummaries(): Flow<List<DailyReadingSummary>>
+
+    @Query(
+        "SELECT s.id, s.bookId, b.title AS bookTitle, b.format AS bookFormat, s.dateKey, " +
+            "s.startedAt, s.endedAt, s.durationSeconds, s.startUnit, s.endUnit, s.unitsCompleted " +
+            "FROM reading_sessions s INNER JOIN books b ON s.bookId = b.id " +
+            "ORDER BY s.endedAt DESC LIMIT 100"
+    )
+    fun observeRecentSessions(): Flow<List<SessionWithBook>>
 }

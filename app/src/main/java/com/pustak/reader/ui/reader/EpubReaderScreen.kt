@@ -89,6 +89,7 @@ import com.pustak.reader.data.local.HighlightEntity
 import com.pustak.reader.data.local.VocabEntryEntity
 import com.pustak.reader.data.prefs.ReaderFontFamily
 import com.pustak.reader.data.prefs.ReaderSettings
+import com.pustak.reader.ui.stats.TrackReadingSession
 import com.pustak.reader.ui.theme.HighlightColors
 import com.pustak.reader.ui.theme.toPalette
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,14 @@ fun EpubReaderScreen(
     var actionTargetText by remember { mutableStateOf<String?>(null) }
     var actionTargetWord by remember { mutableStateOf("") }
     var actionTargetBlockIndex by remember { mutableIntStateOf(0) }
+    var webSelectionText by remember { mutableStateOf("") }
+
+    // Automatically track EPUB reading sessions & chapters finished
+    TrackReadingSession(
+        bookId = book.id,
+        currentUnit = currentChapterIndex,
+        statsDao = app.database.readingStatsDao()
+    )
 
     val listState = rememberLazyListState()
 
@@ -180,6 +189,40 @@ fun EpubReaderScreen(
         if (isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = palette.accent)
+            }
+        } else if (settings.useWebViewEpubRenderer && metadata != null) {
+            val meta = metadata!!
+            val currentChapterRef = meta.chapters.getOrNull(currentChapterIndex)
+            if (currentChapterRef != null) {
+                EpubWebView(
+                    epubFile = File(book.filePath),
+                    chapterHref = currentChapterRef.href,
+                    chapters = meta.chapters,
+                    settings = settings,
+                    onTap = { showChrome = !showChrome },
+                    onSelectionChanged = { webSelectionText = it },
+                    onNavigateChapter = { idx ->
+                        currentChapterIndex = idx.coerceIn(0, meta.chapters.lastIndex)
+                    }
+                )
+            }
+            if (webSelectionText.isNotBlank()) {
+                Button(
+                    onClick = {
+                        val picked = webSelectionText.trim()
+                        actionTargetBlockIndex = 0
+                        actionTargetWord = picked
+                        actionTargetText = picked
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (showChrome) 96.dp else 28.dp)
+                ) {
+                    Text(
+                        text = "Lookup \"${webSelectionText.take(22)}${if (webSelectionText.length > 22) "…" else ""}\"",
+                        maxLines = 1
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -505,7 +548,11 @@ fun EpubReaderScreen(
             onFontSizeChange = { scope.launch { app.preferences.setFontSize(it) } },
             onFontFamilyChange = { scope.launch { app.preferences.setFontFamily(it) } },
             onLineSpacingChange = { scope.launch { app.preferences.setLineSpacing(it) } },
-            onMarginChange = { scope.launch { app.preferences.setHorizontalPadding(it) } }
+            onMarginChange = { scope.launch { app.preferences.setHorizontalPadding(it) } },
+            onRendererModeChange = { useWeb ->
+                webSelectionText = ""
+                scope.launch { app.preferences.setUseWebViewEpubRenderer(useWeb) }
+            }
         )
     }
 
