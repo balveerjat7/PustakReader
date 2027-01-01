@@ -79,7 +79,9 @@ class DictionaryValidationTest {
     fun shortCommonWords_areNeverHintedEvenForBeginners() {
         val common = listOf(
             "the", "and", "for", "all", "she", "had", "was", "who",
-            "his", "him", "car", "now", "out", "ask", "sin", "calm", "huge", "back"
+            "his", "him", "car", "now", "out", "ask", "sin", "calm", "huge", "back",
+            "somebody", "easily", "purple", "trouble", "caught", "broken", "talking",
+            "appeared", "silence", "expression", "driver", "entrance", "criminals"
         )
         for (word in common) {
             assertEquals(

@@ -960,7 +960,9 @@ private val INJECTED_INTERACTION_JS = """
                 }
             });
 
+            var blockHintCount = new WeakMap();
             nodes.forEach(function(textNode) {
+                var blk = textNode.parentElement && textNode.parentElement.closest ? textNode.parentElement.closest(blockSel) : null;
                 var text = textNode.nodeValue;
                 var parts = text.split(/([A-Za-z]+)/);
                 var frag = document.createDocumentFragment();
@@ -989,13 +991,15 @@ private val INJECTED_INTERACTION_JS = """
                         } else {
                             holder.appendChild(document.createTextNode(part));
                         }
-                        if (enableHints && hintsMap && hintsMap[lower] && !seenHint[lower]) {
+                        var curBlkCount = blk ? (blockHintCount.get(blk) || 0) : 0;
+                        if (enableHints && hintsMap && hintsMap[lower] && !seenHint[lower] && curBlkCount < 3) {
                             seenHint[lower] = true;
+                            if (blk) blockHintCount.set(blk, curBlkCount + 1);
                             var g = document.createElement('span');
                             g.className = tapToReveal ? 'pustak-hindi-gloss blur-hint' : 'pustak-hindi-gloss';
                             g.setAttribute('role', 'button');
                             g.setAttribute('aria-label', 'Hindi meaning');
-                            g.textContent = ' ' + hintsMap[lower].split('/')[0].trim() + ' ';
+                            g.textContent = hintsMap[lower].split('/')[0].trim();
                             frag.appendChild(g);
                             changed = true;
                         }
@@ -1093,15 +1097,21 @@ private fun buildReaderCss(
         }
         .pustak-hindi-gloss {
             display: inline-block;
-            font-size: 0.74em;
-            line-height: 1.25;
+            text-indent: 0 !important;
+            text-align: center !important;
+            letter-spacing: 0 !important;
+            word-spacing: 0 !important;
+            white-space: nowrap;
+            font-size: 0.68em !important;
+            line-height: 1.2 !important;
             font-weight: 600;
+            font-style: normal !important;
             color: $accentHex;
             background: rgba(128,128,128,0.12);
             border-radius: 5px;
-            padding: 0px 4px;
-            margin: 0 3px;
-            vertical-align: baseline;
+            padding: 1px 5px;
+            margin: 0 2px;
+            vertical-align: middle;
             cursor: pointer;
             transition: color 0.16s ease, text-shadow 0.16s ease, background 0.16s ease;
         }
@@ -1118,6 +1128,10 @@ private fun buildReaderCss(
             background: rgba(128,128,128,0.12);
         }
         .pustak-para-hindi {
+            text-indent: 0 !important;
+            text-align: left !important;
+            letter-spacing: 0 !important;
+            word-spacing: 0 !important;
             font-size: 0.86em;
             line-height: 1.5;
             color: $mutedHex;

@@ -362,7 +362,23 @@ object EnglishHelper {
         "buy", "die", "dig", "fit", "fix", "gas", "hid", "hug", "ill", "jam", "joy",
         "lap", "led", "log", "mad", "mix", "mud", "net", "nod", "nut", "odd", "oil",
         "pan", "pet", "pie", "pin", "pop", "pot", "raw", "row", "rub", "sad", "shy",
-        "sin", "sip", "sum", "tag", "tax", "tie", "tip", "toe", "toy", "van", "whoa"
+        "sin", "sip", "sum", "tag", "tax", "tie", "tip", "toe", "toy", "van", "whoa",
+        // Everyday A2/early-B1 words to keep Inline Hindi Hints focused on genuinely unfamiliar words
+        "somebody", "anybody", "everybody", "easily", "purple", "trouble", "caught",
+        "broken", "talking", "appear", "appeared", "mention", "mentioned", "silence",
+        "silent", "criminal", "criminals", "travel", "traveled", "travelled", "express",
+        "expression", "several", "driver", "provide", "provided", "entrance", "wedding",
+        "flash", "flashing", "blood", "bloody", "bleeding", "nod", "nodded", "nodding",
+        "routine", "deserve", "deserved", "student", "drunk", "pair", "guys", "bone",
+        "bones", "lips", "rainwater", "steering", "wheel", "wallet", "cash", "earn",
+        "money", "client", "clients", "messing", "muscle", "jacket", "memory", "chance",
+        "heart", "head", "weight", "held", "holding", "standing", "behind", "beside",
+        "around", "across", "before", "after", "already", "always", "never", "again",
+        "between", "because", "without", "towards", "against", "something", "everything",
+        "anything", "nothing", "nobody", "someone", "everyone", "anyone", "tomorrow",
+        "yesterday", "tonight", "today", "evening", "morning", "night", "minute", "minutes",
+        "hour", "hours", "week", "weeks", "month", "months", "year", "years", "home",
+        "house", "room", "door", "window", "street", "road", "alley", "city", "town"
     )
 
     // Genuine literary / advanced words (CEFR C1-C2 / challenging novel vocabulary),

@@ -338,6 +338,7 @@ fun EpubReaderScreen(
                 if (blk.type == BlockType.PARAGRAPH || blk.type == BlockType.QUOTE || blk.type == BlockType.LIST_ITEM) {
                     val found = mutableListOf<Pair<String, String>>()
                     wordRegex.findAll(blk.text).forEach { m ->
+                        if (found.size >= 3) return@forEach
                         val raw = m.value
                         val lower = raw.lowercase()
                         val hi = filteredHintsMap[lower]
