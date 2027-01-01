@@ -814,13 +814,13 @@ fun EpubReaderScreen(
                 scope.launch { app.preferences.setUseWebViewEpubRenderer(useWeb) }
             },
             onBionicReadingChange = { enabled ->
-                scope.launch { app.preferences.setBionicReadingEnabled(enabled) }
+                scope.launch { app.preferences.setBionicReading(enabled) }
             },
             onReadingRulerChange = { enabled ->
-                scope.launch { app.preferences.setReadingRulerEnabled(enabled) }
+                scope.launch { app.preferences.setReadingRuler(enabled) }
             },
             onInlineHindiHintsChange = { enabled ->
-                scope.launch { app.preferences.setInlineHindiHintsEnabled(enabled) }
+                scope.launch { app.preferences.setInlineHindiHints(enabled) }
             },
             onLearnerLevelChange = { level ->
                 scope.launch { app.preferences.setLearnerLevel(level) }
