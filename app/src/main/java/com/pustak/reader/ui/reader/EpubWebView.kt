@@ -106,6 +106,7 @@ fun EpubWebView(
     settings: ReaderSettings,
     initialScrollFraction: Float = 0f,
     hindiHintsJson: String = "{}",
+    savedWordsJson: String = "[]",
     onScrollProgressChanged: (Float) -> Unit = {},
     onTap: () -> Unit,
     onSelectionChanged: (String) -> Unit,
@@ -188,12 +189,22 @@ fun EpubWebView(
     val cleanChapterPath = chapterHref.substringBefore('#').removePrefix("/")
     val chapterUrl = "$VIRTUAL_ORIGIN/$cleanChapterPath"
 
-    LaunchedEffect(webViewRef, settings.bionicReadingEnabled, settings.inlineHindiHintsEnabled, hindiHintsJson) {
+    LaunchedEffect(
+        webViewRef,
+        settings.bionicReadingEnabled,
+        settings.inlineHindiHintsEnabled,
+        settings.tapToRevealHindiHints,
+        settings.savedWordsUnderlineEnabled,
+        hindiHintsJson,
+        savedWordsJson
+    ) {
         val wv = webViewRef ?: return@LaunchedEffect
         val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
         val hintsFlag = if (settings.inlineHindiHintsEnabled) "true" else "false"
+        val revealFlag = if (settings.tapToRevealHindiHints) "true" else "false"
+        val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson else "[]"
         wv.evaluateJavascript(
-            "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $hindiHintsJson);",
+            "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $hindiHintsJson, $activeSaved);",
             null
         )
     }
@@ -382,8 +393,10 @@ fun EpubWebView(
                             view?.evaluateJavascript(INJECTED_INTERACTION_JS, null)
                             val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
                             val hintsFlag = if (settings.inlineHindiHintsEnabled) "true" else "false"
+                            val revealFlag = if (settings.tapToRevealHindiHints) "true" else "false"
+                            val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson else "[]"
                             view?.evaluateJavascript(
-                                "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $hindiHintsJson);",
+                                "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $hindiHintsJson, $activeSaved);",
                                 null
                             )
 
@@ -750,6 +763,15 @@ private val INJECTED_INTERACTION_JS = """
     }
 
     document.addEventListener('click', function(e) {
+        // 0. Tap-to-reveal Hindi hint toggle (doesn't toggle reading chrome)
+        var gloss = e.target && e.target.closest ? e.target.closest('.pustak-hindi-gloss') : null;
+        if (gloss) {
+            e.preventDefault();
+            e.stopPropagation();
+            gloss.classList.toggle('revealed');
+            return;
+        }
+
         // 1. Image tap -> full-screen pinch-to-zoom viewer
         var img = e.target && e.target.closest ? e.target.closest('img') : null;
         if (img && img.src) {
@@ -785,18 +807,26 @@ private val INJECTED_INTERACTION_JS = """
         PustakBridge.onTapPage();
     });
 
-    // Safe one-shot English Learning enhancer (Bionic Reading + subtle Inline Hindi Hints)
-    window.pustakApplyLearning = function(enableBionic, enableHints, hintsMap) {
+    // Safe one-shot English Learning enhancer (Bionic Reading + Tap-to-Reveal Hindi Hints + Saved Words underline)
+    window.pustakApplyLearning = function(enableBionic, enableHints, tapToReveal, hintsMap, savedWordsArr) {
         try {
-            // Remove previous inline hints
             document.querySelectorAll('.pustak-hindi-gloss').forEach(function(el) { el.remove(); });
-
-            // Restore original plain paragraph HTML before re-applying
             document.querySelectorAll('p[data-pustak-orig]').forEach(function(p) {
                 p.innerHTML = p.getAttribute('data-pustak-orig');
             });
 
-            if (!enableBionic && !enableHints) return;
+            var savedSet = {};
+            var hasSaved = false;
+            if (Array.isArray(savedWordsArr)) {
+                savedWordsArr.forEach(function(w) {
+                    if (w && w.length >= 2) {
+                        savedSet[String(w).toLowerCase()] = true;
+                        hasSaved = true;
+                    }
+                });
+            }
+
+            if (!enableBionic && !enableHints && !hasSaved) return;
 
             var seenHint = {};
             var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
@@ -822,23 +852,31 @@ private val INJECTED_INTERACTION_JS = """
                 parts.forEach(function(part) {
                     if (/^[A-Za-z]+$/.test(part)) {
                         var lower = part.toLowerCase();
+                        var isSaved = hasSaved && !!savedSet[lower];
+                        var holder = frag;
+                        if (isSaved) {
+                            var sw = document.createElement('span');
+                            sw.className = 'pustak-saved-word';
+                            frag.appendChild(sw);
+                            holder = sw;
+                            changed = true;
+                        }
                         if (enableBionic && part.length >= 2) {
                             var boldLen = part.length <= 3 ? 1 : (part.length <= 5 ? 2 : (part.length <= 8 ? 3 : 4));
                             var b = document.createElement('b');
                             b.className = 'pustak-bionic';
                             b.textContent = part.slice(0, boldLen);
-                            frag.appendChild(b);
-                            frag.appendChild(document.createTextNode(part.slice(boldLen)));
+                            holder.appendChild(b);
+                            holder.appendChild(document.createTextNode(part.slice(boldLen)));
                             changed = true;
                         } else {
-                            frag.appendChild(document.createTextNode(part));
+                            holder.appendChild(document.createTextNode(part));
                         }
                         if (enableHints && hintsMap && hintsMap[lower] && !seenHint[lower]) {
                             seenHint[lower] = true;
                             var g = document.createElement('span');
-                            g.className = 'pustak-hindi-gloss';
+                            g.className = tapToReveal ? 'pustak-hindi-gloss blur-hint' : 'pustak-hindi-gloss';
                             g.textContent = ' (' + hintsMap[lower].split('/')[0].trim() + ')';
-                            g.style.cssText = 'font-size:0.72em;opacity:0.72;font-weight:500;';
                             frag.appendChild(g);
                             changed = true;
                         }
@@ -888,12 +926,48 @@ private fun buildReaderCss(
     val dividerHex = colorToCssHex(dividerArgb)
     val surfaceHex = colorToCssHex(surfaceArgb)
     val zebraBg = if (isDark) "rgba(255,255,255,0.04)" else "rgba(0,0,0,0.03)"
-    val fontStack = when (settings.fontFamily) {
-        ReaderFontFamily.SERIF -> "Georgia, 'Noto Serif', serif"
-        ReaderFontFamily.SANS -> "-apple-system, Roboto, 'Noto Sans', sans-serif"
-        ReaderFontFamily.MONO -> "'Roboto Mono', monospace"
+    val hasCustomFont = settings.customFontPath.isNotBlank() && File(settings.customFontPath).exists()
+    val fontFaceRule = if (hasCustomFont) {
+        """
+        @font-face {
+            font-family: 'PustakCustomFont';
+            src: url('$VIRTUAL_ORIGIN/__pustak_custom_font__');
+            font-display: swap;
+        }
+        """.trimIndent()
+    } else ""
+    val fontStack = if (hasCustomFont) {
+        "'PustakCustomFont', Georgia, serif"
+    } else {
+        when (settings.fontFamily) {
+            ReaderFontFamily.SERIF -> "Georgia, 'Noto Serif', serif"
+            ReaderFontFamily.SANS -> "-apple-system, Roboto, 'Noto Sans', sans-serif"
+            ReaderFontFamily.MONO -> "'Roboto Mono', monospace"
+        }
     }
     return """
+        $fontFaceRule
+        .pustak-saved-word {
+            text-decoration: underline dotted $accentHex;
+            text-underline-offset: 3px;
+        }
+        .pustak-hindi-gloss {
+            font-size: 0.72em;
+            opacity: 0.78;
+            font-weight: 500;
+            color: $accentHex;
+            cursor: pointer;
+            transition: filter 0.18s ease, opacity 0.18s ease;
+        }
+        .pustak-hindi-gloss.blur-hint {
+            filter: blur(4px);
+            opacity: 0.55;
+            user-select: none;
+        }
+        .pustak-hindi-gloss.blur-hint.revealed {
+            filter: none;
+            opacity: 0.9;
+        }
         html, body {
             background-color: $bgHex !important;
             color: $textHex !important;

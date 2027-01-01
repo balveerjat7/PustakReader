@@ -131,6 +131,28 @@ fun PdfReaderScreen(
     var showChrome by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showAnnotationsSheet by remember { mutableStateOf(false) }
+    var showKeywordsSheet by remember { mutableStateOf(false) }
+    var showReadAloudBar by remember { mutableStateOf(false) }
+    var showRecapSheet by remember { mutableStateOf(false) }
+    var offlineDictMap by remember { mutableStateOf<Map<String, DictionaryResult>>(emptyMap()) }
+    val tts = rememberTtsController()
+
+    LaunchedEffect(Unit) {
+        offlineDictMap = app.dictionaryRepository.getOfflineDictionaryMap()
+    }
+
+    // Hardware Volume Up/Down page turning
+    LaunchedEffect(settings.volumeButtonsTurnPage, pageCount) {
+        if (!settings.volumeButtonsTurnPage) return@LaunchedEffect
+        VolumeKeyEventBus.events.collect { delta ->
+            val next = currentPageIndex + delta
+            when {
+                next < 0 -> Toast.makeText(context, "First page", Toast.LENGTH_SHORT).show()
+                next >= pageCount -> Toast.makeText(context, "Last page", Toast.LENGTH_SHORT).show()
+                else -> currentPageIndex = next
+            }
+        }
+    }
 
     // Keep screen awake and match system bar icon contrast to active PDF theme
     KeepScreenOn()
@@ -403,7 +425,43 @@ fun PdfReaderScreen(
             )
         }
 
-        // Top Floating Toolbar
+        val pagePlainText = remember(currentPageWords) {
+            currentPageWords.joinToString(" ") { it.text }
+        }
+        val pageDifficulty = remember(pagePlainText) {
+            EnglishHelper.estimateDifficulty(pagePlainText)
+        }
+        LaunchedEffect(book.id, pageDifficulty, pagePlainText.length) {
+            if (pagePlainText.length > 80 && book.difficulty != pageDifficulty) {
+                app.database.bookDao().updateDifficulty(book.id, pageDifficulty)
+            }
+        }
+        val pageKeywords = remember(pagePlainText, offlineDictMap) {
+            if (offlineDictMap.isEmpty()) emptyList()
+            else EnglishHelper.extractPreReadKeywords(pagePlainText, offlineDictMap, limit = 10)
+        }
+        val pageSentences = remember(pagePlainText) {
+            EnglishHelper.splitIntoSentences(pagePlainText)
+        }
+        val pageRecap = remember(pagePlainText, offlineDictMap) {
+            ChapterRecapHelper.buildRecap(pagePlainText, offlineDictMap)
+        }
+
+        // Left-Edge Vertical Brightness Swipe Strip
+        LeftEdgeBrightnessStrip(modifier = Modifier.fillMaxSize())
+
+        // Reading Ruler focus band
+        if (settings.readingRulerEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .align(Alignment.Center)
+                    .background(palette.accent.copy(alpha = if (palette.isDark) 0.14f else 0.11f))
+            )
+        }
+
+        // Top Floating Reader Toolbar
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn() + slideInVertically { -it },
@@ -419,22 +477,22 @@ fun PdfReaderScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                        .padding(horizontal = 2.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.text)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
                         Text(
                             text = book.title,
                             color = palette.text,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val textHint = if (currentPageWords.isNotEmpty()) "Hold & drag to select" else "Page view"
+                        val textHint = if (currentPageWords.isNotEmpty()) pageDifficulty else "Page view"
                         Text(
                             text = "Page ${currentPageIndex + 1}/$pageCount • $textHint",
                             color = palette.mutedText,
@@ -443,12 +501,40 @@ fun PdfReaderScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = {
-                        lookupWord = ""
-                        lookupBoundsSerialized = ""
-                        lookupText = ""
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Dictionary & Translate", tint = palette.text)
+                    IconButton(onClick = { showKeywordsSheet = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.School, contentDescription = "Page Key Words", tint = palette.text, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            if (pageSentences.isEmpty()) {
+                                Toast.makeText(context, "No selectable text on this page", Toast.LENGTH_SHORT).show()
+                            } else {
+                                showReadAloudBar = !showReadAloudBar
+                                if (showReadAloudBar && !tts.isPlaying) {
+                                    tts.startReadAloud(pageSentences, rate = settings.ttsRate)
+                                } else if (!showReadAloudBar) {
+                                    tts.pause()
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Read Aloud",
+                            tint = if (showReadAloudBar || tts.isPlaying) palette.accent else palette.text,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            lookupWord = ""
+                            lookupBoundsSerialized = ""
+                            lookupText = ""
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Dictionary & Translate", tint = palette.text, modifier = Modifier.size(20.dp))
                     }
                     IconButton(
                         onClick = {
@@ -468,67 +554,171 @@ fun PdfReaderScreen(
                                     Toast.makeText(context, "Page bookmarked", Toast.LENGTH_SHORT).show()
                                 }
                             }
-                        }
+                        },
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = if (isCurrentBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = "Toggle Bookmark",
-                            tint = if (isCurrentBookmarked) palette.accent else palette.text
+                            tint = if (isCurrentBookmarked) palette.accent else palette.text,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(onClick = { showAnnotationsSheet = true }) {
-                        Icon(Icons.Default.Bookmarks, contentDescription = "Bookmarks & Highlights", tint = palette.text)
+                    IconButton(onClick = { showAnnotationsSheet = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Bookmarks, contentDescription = "Bookmarks & Highlights", tint = palette.text, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { showSettingsSheet = true }) {
-                        Icon(Icons.Default.FormatSize, contentDescription = "Theme", tint = palette.text)
+                    IconButton(onClick = { showSettingsSheet = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.FormatSize, contentDescription = "Theme & Reading", tint = palette.text, modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
 
-        // Bottom Floating Page Navigation Toolbar
-        AnimatedVisibility(
-            visible = showChrome,
-            enter = fadeIn() + slideInVertically { it },
-            exit = fadeOut() + slideOutVertically { it },
-            modifier = Modifier.align(Alignment.BottomCenter)
+        // Bottom stack: Read Aloud bar sits cleanly above page navigation toolbar
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                color = palette.surface.copy(alpha = 0.96f),
-                shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
+            AnimatedVisibility(
+                visible = showReadAloudBar,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it }
             ) {
-                Row(
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.surface.copy(alpha = 0.98f),
+                    shadowElevation = 6.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .then(if (!showChrome) Modifier.navigationBarsPadding() else Modifier)
                 ) {
-                    IconButton(
-                        onClick = { if (currentPageIndex > 0) currentPageIndex-- },
-                        enabled = currentPageIndex > 0
-                    ) {
-                        Icon(Icons.Default.ChevronLeft, contentDescription = "Previous page", tint = palette.text)
-                    }
-                    if (pageCount > 1) {
-                        Slider(
-                            value = currentPageIndex.toFloat(),
-                            onValueChange = { currentPageIndex = it.toInt().coerceIn(0, pageCount - 1) },
-                            valueRange = 0f..(pageCount - 1).toFloat(),
-                            modifier = Modifier.weight(1f)
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            text = tts.currentSentenceText.ifBlank { "Tap Play to read this PDF page aloud" },
+                            color = palette.text,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    } else {
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text("Page 1 / 1", color = palette.mutedText, fontSize = 12.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { tts.prevSentence() }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous sentence", tint = palette.text)
+                                }
+                                IconButton(onClick = { tts.togglePlayPause(pageSentences) }, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        imageVector = if (tts.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = "Play/Pause",
+                                        tint = palette.accent
+                                    )
+                                }
+                                IconButton(onClick = { tts.nextSentence() }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.SkipNext, contentDescription = "Next sentence", tint = palette.text)
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (tts.shadowingMode) palette.accent.copy(alpha = 0.22f) else palette.divider.copy(alpha = 0.4f),
+                                    modifier = Modifier.clickable {
+                                        tts.shadowingMode = !tts.shadowingMode
+                                        Toast.makeText(
+                                            context,
+                                            if (tts.shadowingMode) "Shadowing ON: 2.5s pause" else "Shadowing OFF",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (tts.shadowingMode) "Shadow ON" else "Shadow",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (tts.shadowingMode) palette.accent else palette.text,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        tts.stop()
+                                        showReadAloudBar = false
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.mutedText, modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
-                    IconButton(
-                        onClick = { if (currentPageIndex < pageCount - 1) currentPageIndex++ },
-                        enabled = currentPageIndex < pageCount - 1
+                }
+            }
+
+            // Bottom Floating Page Navigation Toolbar
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it }
+            ) {
+                Surface(
+                    color = palette.surface.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next page", tint = palette.text)
+                        IconButton(
+                            onClick = { if (currentPageIndex > 0) currentPageIndex-- },
+                            enabled = currentPageIndex > 0
+                        ) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Previous page", tint = palette.text)
+                        }
+                        if (pageCount > 1) {
+                            Slider(
+                                value = currentPageIndex.toFloat(),
+                                onValueChange = { currentPageIndex = it.toInt().coerceIn(0, pageCount - 1) },
+                                valueRange = 0f..(pageCount - 1).toFloat(),
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Text("Page 1 / 1", color = palette.mutedText, fontSize = 12.sp)
+                            }
+                        }
+                        if (pagePlainText.length > 40) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = palette.accent.copy(alpha = 0.16f),
+                                modifier = Modifier.clickable { showRecapSheet = true }
+                            ) {
+                                Text(
+                                    text = "Recap",
+                                    color = palette.accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { if (currentPageIndex < pageCount - 1) currentPageIndex++ },
+                            enabled = currentPageIndex < pageCount - 1
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next page", tint = palette.text)
+                        }
                     }
                 }
             }
@@ -544,7 +734,49 @@ fun PdfReaderScreen(
             onFontSizeChange = {},
             onFontFamilyChange = {},
             onLineSpacingChange = {},
-            onMarginChange = {}
+            onMarginChange = {},
+            onReadingRulerChange = { scope.launch { app.preferences.setReadingRuler(it) } },
+            onVolumeTurnPageChange = { scope.launch { app.preferences.setVolumeButtonsTurnPage(it) } }
+        )
+    }
+
+    if (showKeywordsSheet) {
+        val kwText = currentPageWords.joinToString(" ") { it.text }
+        PreReadKeywordsSheet(
+            chapterTitle = "Page ${currentPageIndex + 1}",
+            difficulty = EnglishHelper.estimateDifficulty(kwText),
+            keywords = if (offlineDictMap.isEmpty()) emptyList() else EnglishHelper.extractPreReadKeywords(kwText, offlineDictMap, 10),
+            onPronounce = { word -> tts.speakWord(word, slow = false) },
+            onSaveWord = { result ->
+                scope.launch {
+                    val existing = app.database.vocabDao().findByWord(result.word)
+                    if (existing != null) {
+                        app.database.vocabDao().incrementLookupCount(result.word)
+                    } else {
+                        app.database.vocabDao().insert(
+                            VocabEntryEntity(
+                                word = result.word,
+                                phonetic = result.phonetic,
+                                partOfSpeech = result.partOfSpeech,
+                                definition = result.definition,
+                                hindiMeaning = result.hindiMeaning,
+                                sourceBookTitle = book.title,
+                                contextSentence = result.example
+                            )
+                        )
+                    }
+                }
+            },
+            onDismiss = { showKeywordsSheet = false }
+        )
+    }
+
+    if (showRecapSheet) {
+        val recapText = currentPageWords.joinToString(" ") { it.text }
+        ChapterRecapSheet(
+            chapterTitle = "Page ${currentPageIndex + 1}",
+            recap = ChapterRecapHelper.buildRecap(recapText, offlineDictMap),
+            onDismiss = { showRecapSheet = false }
         )
     }
 
@@ -575,16 +807,22 @@ fun PdfReaderScreen(
             },
             onSaveVocabulary = { result ->
                 scope.launch {
-                    app.database.vocabDao().insert(
-                        VocabEntryEntity(
-                            word = result.word,
-                            phonetic = result.phonetic,
-                            partOfSpeech = result.partOfSpeech,
-                            definition = result.definition,
-                            hindiMeaning = result.hindiMeaning,
-                            sourceBookTitle = book.title
+                    val existing = app.database.vocabDao().findByWord(result.word)
+                    if (existing != null) {
+                        app.database.vocabDao().incrementLookupCount(result.word)
+                    } else {
+                        app.database.vocabDao().insert(
+                            VocabEntryEntity(
+                                word = result.word,
+                                phonetic = result.phonetic,
+                                partOfSpeech = result.partOfSpeech,
+                                definition = result.definition,
+                                hindiMeaning = result.hindiMeaning,
+                                sourceBookTitle = book.title,
+                                contextSentence = text.take(200)
+                            )
                         )
-                    )
+                    }
                 }
             },
             onSaveHighlight = { selectedText, colorHex, note ->

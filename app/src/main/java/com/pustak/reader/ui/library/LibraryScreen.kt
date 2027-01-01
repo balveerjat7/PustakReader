@@ -106,7 +106,8 @@ fun LibraryScreen(
     onRelinkBook: (BookEntity) -> Unit,
     onDeleteBook: (BookEntity) -> Unit,
     onOpenVocabulary: () -> Unit,
-    onOpenStats: () -> Unit
+    onOpenStats: () -> Unit,
+    onBrowseClassicsClick: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -229,6 +230,14 @@ fun LibraryScreen(
                             }
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text("Free Classics (Gutenberg)") },
+                        leadingIcon = { Icon(Icons.Outlined.AutoStories, contentDescription = null) },
+                        onClick = {
+                            showImportMenu = false
+                            onBrowseClassicsClick()
+                        }
+                    )
                 }
             }
         }
@@ -785,8 +794,9 @@ private fun BookListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val listDiff = if (book.difficulty.isNotBlank()) " • ${book.difficulty}" else ""
                 Text(
-                    text = if (isMissing) "File missing • Tap to relink" else "${book.author} • ${book.format}",
+                    text = if (isMissing) "File missing • Tap to relink" else "${book.author} • ${book.format}$listDiff",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1

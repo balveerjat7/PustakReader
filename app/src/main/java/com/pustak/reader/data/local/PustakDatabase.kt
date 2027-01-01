@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VocabEntryEntity::class,
         ReadingSessionEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PustakDatabase : RoomDatabase() {
@@ -64,6 +64,12 @@ abstract class PustakDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): PustakDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -71,7 +77,7 @@ abstract class PustakDatabase : RoomDatabase() {
                     PustakDatabase::class.java,
                     "pustak_reader.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

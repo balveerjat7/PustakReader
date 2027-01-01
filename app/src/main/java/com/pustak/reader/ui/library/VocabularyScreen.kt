@@ -154,13 +154,17 @@ fun VocabularyScreen(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("Words (${entries.size})") }
+                        text = { Text("Words (${entries.size})", maxLines = 1) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("Flashcards") },
-                        icon = { Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        text = { Text("Flashcards", maxLines = 1) }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = { Text("Quiz", maxLines = 1) }
                     )
                 }
             }
@@ -173,7 +177,7 @@ fun VocabularyScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Words you save from the Dictionary while reading will appear here with context sentences and Flashcard practice.",
+                        text = "Words you save from the Dictionary while reading will appear here with context sentences, Flashcards, and MCQ Quiz.",
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -197,7 +201,7 @@ fun VocabularyScreen(
                         )
                     }
                 }
-            } else {
+            } else if (selectedTab == 1) {
                 FlashcardsTab(
                     entries = entries,
                     onPronounce = { word, slow -> tts.speakWord(word, slow) },
@@ -211,6 +215,11 @@ fun VocabularyScreen(
                             )
                         )
                     }
+                )
+            } else {
+                McqQuizTab(
+                    entries = entries,
+                    onPronounce = { word -> tts.speakWord(word, slow = false) }
                 )
             }
         }
@@ -543,3 +552,184 @@ private fun FlashcardsTab(
         }
     }
 }
+
+@Composable
+private fun McqQuizTab(
+    entries: List<VocabEntryEntity>,
+    onPronounce: (String) -> Unit
+) {
+    if (entries.size < 2) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Save at least 2 words to unlock the 4-option Meaning Quiz!",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    var quizRound by remember { mutableIntStateOf(0) }
+    val questions = remember(entries, quizRound) {
+        entries.shuffled().take(10)
+    }
+    var currentIndex by remember(quizRound) { mutableIntStateOf(0) }
+    var score by remember(quizRound) { mutableIntStateOf(0) }
+    var selectedOption by remember(quizRound, currentIndex) { mutableStateOf<String?>(null) }
+
+    if (currentIndex >= questions.size) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "Quiz Complete!",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Score: $score / ${questions.size}",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { quizRound++ }) {
+                Text("Play Again")
+            }
+        }
+        return
+    }
+
+    val current = questions[currentIndex]
+    val correctAnswer = remember(current.id) {
+        current.hindiMeaning.substringBefore('/').substringBefore(',').trim()
+            .ifBlank { current.definition.take(55) }
+    }
+    val fallbackPool = remember {
+        listOf("खुशी", "साहस", "शांत", "रहस्य", "तेज़ी से", "बहादुरी")
+    }
+    val options = remember(current.id, entries) {
+        val others = entries
+            .filter { it.id != current.id }
+            .map {
+                it.hindiMeaning.substringBefore('/').substringBefore(',').trim()
+                    .ifBlank { it.definition.take(55) }
+            }
+            .filter { it.isNotBlank() && !it.equals(correctAnswer, ignoreCase = true) }
+            .distinct()
+            .shuffled()
+            .take(3)
+        val combined = (listOf(correctAnswer) + others + fallbackPool)
+            .distinct()
+            .take(4)
+        combined.shuffled()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Question ${currentIndex + 1} / ${questions.size}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Score: $score",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = current.word,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (current.phonetic.isNotBlank()) {
+                        Text(
+                            text = current.phonetic,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(onClick = { onPronounce(current.word) }) {
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Pronounce")
+                }
+            }
+        }
+
+        options.forEach { opt ->
+            val isCorrect = opt == correctAnswer
+            val isSelected = selectedOption == opt
+            val bg = when {
+                selectedOption == null -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                isCorrect -> androidx.compose.ui.graphics.Color(0xFF2E7D32).copy(alpha = 0.24f)
+                isSelected -> MaterialTheme.colorScheme.errorContainer
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = bg,
+                onClick = {
+                    if (selectedOption == null) {
+                        selectedOption = opt
+                        if (isCorrect) score++
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = opt,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                )
+            }
+        }
+
+        if (selectedOption != null) {
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = { currentIndex++ },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (currentIndex < questions.lastIndex) "Next Question" else "See Score")
+            }
+        }
+    }
+}
+

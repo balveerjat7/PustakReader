@@ -83,6 +83,9 @@ interface BookDao {
         lastReadAt: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE books SET difficulty = :difficulty WHERE id = :bookId")
+    suspend fun updateDifficulty(bookId: Long, difficulty: String)
+
     @Delete
     suspend fun deleteBook(book: BookEntity)
 }

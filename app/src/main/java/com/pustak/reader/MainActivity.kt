@@ -3,6 +3,7 @@ package com.pustak.reader
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,15 +34,35 @@ import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.data.prefs.ReaderThemeMode
 import com.pustak.reader.data.stats.ReadingStatsHelper
 import com.pustak.reader.ui.library.FolderScanDialog
+import com.pustak.reader.ui.library.FreeClassicsDialog
 import com.pustak.reader.ui.library.LibraryScreen
 import com.pustak.reader.ui.library.VocabularyScreen
 import com.pustak.reader.ui.reader.EpubReaderScreen
 import com.pustak.reader.ui.reader.PdfReaderScreen
+import com.pustak.reader.ui.reader.VolumeKeyEventBus
 import com.pustak.reader.ui.stats.StatsScreen
 import com.pustak.reader.ui.theme.PustakTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private var interceptVolumeKeys = false
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (interceptVolumeKeys) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    VolumeKeyEventBus.emitTurn(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    VolumeKeyEventBus.emitTurn(-1)
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +76,12 @@ class MainActivity : ComponentActivity() {
             val isDark = settings.themeMode == ReaderThemeMode.DARK || settings.themeMode == ReaderThemeMode.AMOLED
             val scope = rememberCoroutineScope()
             val navController = rememberNavController()
+            val currentBackStack by navController.currentBackStackEntryFlow.collectAsState(initial = null)
+            val isInReader = currentBackStack?.destination?.route?.startsWith("reader/") == true
+
+            LaunchedEffect(isInReader, settings.volumeButtonsTurnPage) {
+                interceptVolumeKeys = isInReader && settings.volumeButtonsTurnPage
+            }
 
             val books by app.database.bookDao().observeAllBooks().collectAsState(initial = emptyList())
             val vocabEntries by app.database.vocabDao().observeAll().collectAsState(initial = emptyList())
@@ -68,6 +95,7 @@ class MainActivity : ComponentActivity() {
             var scannedCandidates by remember { mutableStateOf<List<ScannedBookCandidate>?>(null) }
             var importProgressText by remember { mutableStateOf<String?>(null) }
             var bookPendingRelink by remember { mutableStateOf<BookEntity?>(null) }
+            var showClassicsDialog by remember { mutableStateOf(false) }
 
             // Seed sample book on first launch
             LaunchedEffect(Unit) {
@@ -218,6 +246,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenStats = {
                                 navController.navigate("stats")
+                            },
+                            onBrowseClassicsClick = {
+                                showClassicsDialog = true
                             }
                         )
                     }
@@ -296,6 +327,31 @@ class MainActivity : ComponentActivity() {
                             runBulkImport(selected.map { it.uri })
                         },
                         onDismiss = { scannedCandidates = null }
+                    )
+                }
+
+                // Free Classics (Project Gutenberg) Browser Dialog
+                if (showClassicsDialog) {
+                    FreeClassicsDialog(
+                        onBookDownloaded = { epubFile ->
+                            showClassicsDialog = false
+                            scope.launch {
+                                when (val outcome = app.bookImporter.importFromUri(Uri.fromFile(epubFile))) {
+                                    is ImportOutcome.Added -> {
+                                        Toast.makeText(this@MainActivity, "Added \"${outcome.book.title}\"", Toast.LENGTH_SHORT).show()
+                                        navController.navigate("reader/${outcome.book.id}")
+                                    }
+                                    is ImportOutcome.Duplicate -> {
+                                        Toast.makeText(this@MainActivity, "Already in library", Toast.LENGTH_SHORT).show()
+                                        navController.navigate("reader/${outcome.existing.id}")
+                                    }
+                                    is ImportOutcome.Failed -> {
+                                        Toast.makeText(this@MainActivity, outcome.error, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        },
+                        onDismiss = { showClassicsDialog = false }
                     )
                 }
             }

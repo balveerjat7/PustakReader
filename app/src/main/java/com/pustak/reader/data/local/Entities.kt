@@ -24,7 +24,8 @@ data class BookEntity(
     val fileSizeBytes: Long = 0L,
     val addedAt: Long = System.currentTimeMillis(),
     val lastReadAt: Long = 0L,
-    val fileHash: String = "" // SHA-256 hash for duplicate detection
+    val fileHash: String = "", // SHA-256 hash for duplicate detection
+    val difficulty: String = "" // Cached "Easy", "Medium", or "Hard"
 )
 
 @Entity(

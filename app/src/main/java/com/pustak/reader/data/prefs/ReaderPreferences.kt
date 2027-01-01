@@ -66,7 +66,12 @@ data class ReaderSettings(
     val inlineHindiHintsEnabled: Boolean = false,
     val learnerLevel: LearnerLevel = LearnerLevel.BEGINNER,
     val volumeButtonsTurnPage: Boolean = true,
-    val ttsRate: Float = 0.9f
+    val ttsRate: Float = 0.9f,
+    val tapToRevealHindiHints: Boolean = true,
+    val paragraphHindiEnabled: Boolean = false,
+    val savedWordsUnderlineEnabled: Boolean = true,
+    val customFontPath: String = "",
+    val customFontName: String = ""
 ) {
     val defaultExternalDict: CustomExternalDict?
         get() = externalDictionaries.firstOrNull { it.id == defaultExternalDictId }
@@ -94,6 +99,11 @@ class ReaderPreferences(private val context: Context) {
         val LEARNER_LEVEL = stringPreferencesKey("learner_level")
         val VOLUME_TURN_PAGE = androidx.datastore.preferences.core.booleanPreferencesKey("volume_turn_page")
         val TTS_RATE = floatPreferencesKey("tts_rate")
+        val TAP_TO_REVEAL_HINDI = androidx.datastore.preferences.core.booleanPreferencesKey("tap_to_reveal_hindi")
+        val PARAGRAPH_HINDI = androidx.datastore.preferences.core.booleanPreferencesKey("paragraph_hindi")
+        val SAVED_WORDS_UNDERLINE = androidx.datastore.preferences.core.booleanPreferencesKey("saved_words_underline")
+        val CUSTOM_FONT_PATH = stringPreferencesKey("custom_font_path")
+        val CUSTOM_FONT_NAME = stringPreferencesKey("custom_font_name")
     }
 
     val settingsFlow: Flow<ReaderSettings> = context.readerDataStore.data.map { prefs ->
@@ -127,7 +137,12 @@ class ReaderPreferences(private val context: Context) {
             inlineHindiHintsEnabled = prefs[Keys.INLINE_HINDI_HINTS] ?: false,
             learnerLevel = level,
             volumeButtonsTurnPage = prefs[Keys.VOLUME_TURN_PAGE] ?: true,
-            ttsRate = (prefs[Keys.TTS_RATE] ?: 0.9f).coerceIn(0.6f, 1.5f)
+            ttsRate = (prefs[Keys.TTS_RATE] ?: 0.9f).coerceIn(0.6f, 1.5f),
+            tapToRevealHindiHints = prefs[Keys.TAP_TO_REVEAL_HINDI] ?: true,
+            paragraphHindiEnabled = prefs[Keys.PARAGRAPH_HINDI] ?: false,
+            savedWordsUnderlineEnabled = prefs[Keys.SAVED_WORDS_UNDERLINE] ?: true,
+            customFontPath = prefs[Keys.CUSTOM_FONT_PATH].orEmpty(),
+            customFontName = prefs[Keys.CUSTOM_FONT_NAME].orEmpty()
         )
     }
 
@@ -227,6 +242,25 @@ class ReaderPreferences(private val context: Context) {
 
     suspend fun setTtsRate(rate: Float) {
         context.readerDataStore.edit { it[Keys.TTS_RATE] = rate.coerceIn(0.6f, 1.5f) }
+    }
+
+    suspend fun setTapToRevealHindiHints(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.TAP_TO_REVEAL_HINDI] = enabled }
+    }
+
+    suspend fun setParagraphHindi(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.PARAGRAPH_HINDI] = enabled }
+    }
+
+    suspend fun setSavedWordsUnderline(enabled: Boolean) {
+        context.readerDataStore.edit { it[Keys.SAVED_WORDS_UNDERLINE] = enabled }
+    }
+
+    suspend fun setCustomFont(path: String, name: String) {
+        context.readerDataStore.edit {
+            it[Keys.CUSTOM_FONT_PATH] = path
+            it[Keys.CUSTOM_FONT_NAME] = name
+        }
     }
 
     private fun encodeExternalDicts(list: List<CustomExternalDict>): String {

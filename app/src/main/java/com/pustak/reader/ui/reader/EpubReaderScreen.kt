@@ -92,6 +92,7 @@ import com.pustak.reader.data.book.ContentBlock
 import com.pustak.reader.data.book.EpubBookMetadata
 import com.pustak.reader.data.book.EpubParser
 import com.pustak.reader.data.dictionary.DictionaryResult
+import com.pustak.reader.data.learning.ChapterRecapHelper
 import com.pustak.reader.data.learning.EnglishHelper
 import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.local.BookmarkEntity
@@ -106,6 +107,7 @@ import com.pustak.reader.ui.theme.toPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -142,6 +144,36 @@ fun EpubReaderScreen(
     var webSelectionText by remember { mutableStateOf("") }
 
     val tts = rememberTtsController()
+    val vocabEntries by app.database.vocabDao().observeAll().collectAsState(initial = emptyList())
+    val savedWordsSet = remember(vocabEntries, settings.savedWordsUnderlineEnabled) {
+        if (!settings.savedWordsUnderlineEnabled) emptySet()
+        else vocabEntries.map { it.word.lowercase().trim() }.filter { it.length >= 2 }.toSet()
+    }
+    val savedWordsJson = remember(savedWordsSet) {
+        val arr = JSONArray()
+        savedWordsSet.forEach { arr.put(it) }
+        arr.toString()
+    }
+    var showRecapSheet by remember { mutableStateOf(false) }
+    val paragraphHindiCache = remember(currentChapterIndex, book.id) {
+        androidx.compose.runtime.mutableStateMapOf<Int, String>()
+    }
+
+    val fontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val imported = withContext(Dispatchers.IO) { importCustomFont(context, uri) }
+                if (imported != null) {
+                    app.preferences.setCustomFont(imported.first, imported.second)
+                    Toast.makeText(context, "Font loaded: ${imported.second}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Could not load font file", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     // Keep screen awake and match system bar icon contrast to the active reading theme
     KeepScreenOn()
@@ -160,10 +192,8 @@ fun EpubReaderScreen(
 
     val listState = rememberLazyListState()
 
-    val fontFamily = when (settings.fontFamily) {
-        ReaderFontFamily.SERIF -> FontFamily.Serif
-        ReaderFontFamily.SANS -> FontFamily.SansSerif
-        ReaderFontFamily.MONO -> FontFamily.Monospace
+    val fontFamily = remember(settings.fontFamily, settings.customFontPath) {
+        resolveReaderFontFamily(settings.fontFamily, settings.customFontPath)
     }
 
     // Load EPUB metadata once
@@ -205,6 +235,14 @@ fun EpubReaderScreen(
     }
     val chapterDifficulty = remember(chapterPlainText) {
         EnglishHelper.estimateDifficulty(chapterPlainText)
+    }
+    LaunchedEffect(book.id, chapterDifficulty, chapterPlainText.length) {
+        if (chapterPlainText.length > 80 && book.difficulty != chapterDifficulty) {
+            app.database.bookDao().updateDifficulty(book.id, chapterDifficulty)
+        }
+    }
+    val chapterRecap = remember(chapterPlainText, offlineDictMap) {
+        ChapterRecapHelper.buildRecap(chapterPlainText, offlineDictMap)
     }
     val chapterKeywords = remember(chapterPlainText, offlineDictMap) {
         if (offlineDictMap.isEmpty()) emptyList()
@@ -250,6 +288,14 @@ fun EpubReaderScreen(
         }
     }
 
+    // Hardware Volume Up/Down chapter turning
+    LaunchedEffect(settings.volumeButtonsTurnPage, totalChapters) {
+        if (!settings.volumeButtonsTurnPage) return@LaunchedEffect
+        VolumeKeyEventBus.events.collect { delta ->
+            swipeChapter(delta)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -270,6 +316,7 @@ fun EpubReaderScreen(
                     settings = settings,
                     initialScrollFraction = if (currentChapterIndex == book.currentUnit) book.currentScrollFraction else 0f,
                     hindiHintsJson = hindiHintsJson,
+                    savedWordsJson = savedWordsJson,
                     onScrollProgressChanged = { frac ->
                         scope.launch {
                             val pct = (((currentChapterIndex + frac) / totalChapters.coerceAtLeast(1)) * 100f)
@@ -443,9 +490,34 @@ fun EpubReaderScreen(
                                 fontSize = settings.fontSizeSp.sp,
                                 lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
                                 bionicEnabled = settings.bionicReadingEnabled,
+                                savedWords = savedWordsSet,
+                                savedUnderlineColor = palette.accent,
                                 onTap = onParagraphTap,
                                 onSelectionComplete = onSelectionComplete
                             )
+                            if (settings.paragraphHindiEnabled && block.text.length >= 12) {
+                                LaunchedEffect(block.index, settings.paragraphHindiEnabled) {
+                                    if (!paragraphHindiCache.containsKey(block.index)) {
+                                        val res = app.dictionaryRepository.translateOnline(
+                                            text = block.text.take(450),
+                                            targetLangCode = "hi",
+                                            targetLangName = "Hindi"
+                                        )
+                                        res.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                                            paragraphHindiCache[block.index] = it
+                                        }
+                                    }
+                                }
+                                paragraphHindiCache[block.index]?.let { hindiLine ->
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = hindiLine,
+                                        color = palette.mutedText,
+                                        fontSize = (settings.fontSizeSp - 3f).coerceAtLeast(11f).sp,
+                                        lineHeight = ((settings.fontSizeSp - 3f).coerceAtLeast(11f) * 1.45f).sp
+                                    )
+                                }
+                            }
                             if (highlight != null && highlight.note.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -459,11 +531,20 @@ fun EpubReaderScreen(
                     }
                 }
 
-                // End-of-chapter navigation buttons
+                // End-of-chapter recap + navigation buttons
                 item(key = "chapter_footer") {
                     Spacer(Modifier.height(20.dp))
                     HorizontalDivider(color = palette.divider)
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { showRecapSheet = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("2-Minute Chapter Recap & Mini Check")
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -488,6 +569,9 @@ fun EpubReaderScreen(
                 }
             }
         }
+
+        // Left-Edge Vertical Brightness Swipe Strip
+        LeftEdgeBrightnessStrip(modifier = Modifier.fillMaxSize())
 
         // Reading Ruler focus band (non-interactive translucent guide)
         if (settings.readingRulerEnabled) {
@@ -961,6 +1045,8 @@ private fun WordSelectableText(
     fontWeight: FontWeight = FontWeight.Normal,
     fontStyle: FontStyle = FontStyle.Normal,
     bionicEnabled: Boolean = false,
+    savedWords: Set<String> = emptySet(),
+    savedUnderlineColor: Color = Color(0xFF8C5A2B),
     onTap: () -> Unit,
     onSelectionComplete: (String) -> Unit
 ) {
@@ -969,8 +1055,13 @@ private fun WordSelectableText(
     var anchorRange by remember(text) { mutableStateOf<IntRange?>(null) }
     var selectedRange by remember(text) { mutableStateOf<IntRange?>(null) }
 
-    val annotated = remember(text, selectedRange, selectionColor, bionicEnabled) {
-        val base = formatBionicText(text, enabled = bionicEnabled)
+    val annotated = remember(text, selectedRange, selectionColor, bionicEnabled, savedWords, savedUnderlineColor) {
+        val base = formatBionicText(
+            text = text,
+            enabled = bionicEnabled,
+            savedWords = savedWords,
+            savedUnderlineColor = savedUnderlineColor
+        )
         val range = selectedRange
         if (range == null || text.isEmpty()) {
             base

@@ -331,6 +331,32 @@ fun ReaderSettingsSheet(
                             onCheckedChange = cb
                         )
                     }
+                    onTapToRevealChange?.let { cb ->
+                        if (settings.inlineHindiHintsEnabled) {
+                            SettingSwitchRow(
+                                title = "Tap-to-Reveal Hints",
+                                subtitle = "Blur Hindi meanings until you tap them",
+                                checked = settings.tapToRevealHindiHints,
+                                onCheckedChange = cb
+                            )
+                        }
+                    }
+                    onParagraphHindiChange?.let { cb ->
+                        SettingSwitchRow(
+                            title = "Paragraph Hindi Toggle",
+                            subtitle = "Show muted Hindi translation under paragraphs (Classic mode)",
+                            checked = settings.paragraphHindiEnabled,
+                            onCheckedChange = cb
+                        )
+                    }
+                    onSavedWordsUnderlineChange?.let { cb ->
+                        SettingSwitchRow(
+                            title = "Underline Saved Words",
+                            subtitle = "Subtle underline on words in your Vocabulary",
+                            checked = settings.savedWordsUnderlineEnabled,
+                            onCheckedChange = cb
+                        )
+                    }
                     onVolumeTurnPageChange?.let { cb ->
                         SettingSwitchRow(
                             title = "Volume Buttons Turn Page",
@@ -354,6 +380,32 @@ fun ReaderSettingsSheet(
                                     label = { Text(lvl.label) },
                                     modifier = Modifier.weight(1f)
                                 )
+                            }
+                        }
+                    }
+                    if (onPickCustomFont != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Custom Font (.ttf / .otf)", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onPickCustomFont,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = settings.customFontName.ifBlank { "Pick Font File" },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (settings.customFontPath.isNotBlank() && onClearCustomFont != null) {
+                                TextButton(onClick = onClearCustomFont) {
+                                    Text("Reset")
+                                }
                             }
                         }
                     }
