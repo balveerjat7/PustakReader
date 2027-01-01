@@ -108,6 +108,7 @@ fun EpubWebView(
     initialScrollFraction: Float = 0f,
     hindiHintsJson: String = "{}",
     savedWordsJson: String = "[]",
+    paragraphHindiJson: String = "{}",
     onScrollProgressChanged: (Float) -> Unit = {},
     onTap: () -> Unit,
     onSelectionChanged: (String) -> Unit,
@@ -168,6 +169,7 @@ fun EpubWebView(
     val latestSettings by rememberUpdatedState(settings)
     val latestHindiHintsJson by rememberUpdatedState(hindiHintsJson)
     val latestSavedWordsJson by rememberUpdatedState(savedWordsJson)
+    val latestParagraphHindiJson by rememberUpdatedState(paragraphHindiJson)
     val latestCssString by rememberUpdatedState(cssString)
 
     // Re-inject CSS whenever user adjusts theme, font size, font family, spacing, or margins
@@ -210,6 +212,15 @@ fun EpubWebView(
         val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson else "[]"
         wv.evaluateJavascript(
             "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $hindiHintsJson, $activeSaved);",
+            null
+        )
+    }
+
+    LaunchedEffect(webViewRef, settings.paragraphHindiEnabled, paragraphHindiJson) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val paraFlag = if (settings.paragraphHindiEnabled) "true" else "false"
+        wv.evaluateJavascript(
+            "if (window.pustakSetParagraphHindi) window.pustakSetParagraphHindi($paraFlag, $paragraphHindiJson);",
             null
         )
     }
@@ -415,6 +426,12 @@ fun EpubWebView(
                             val hintsJson = latestHindiHintsJson
                             view?.evaluateJavascript(
                                 "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $hintsJson, $activeSaved);",
+                                null
+                            )
+                            val paraFlag = if (curSettings.paragraphHindiEnabled) "true" else "false"
+                            val paraJson = latestParagraphHindiJson
+                            view?.evaluateJavascript(
+                                "if (window.pustakSetParagraphHindi) window.pustakSetParagraphHindi($paraFlag, $paraJson);",
                                 null
                             )
 
@@ -909,6 +926,27 @@ private val INJECTED_INTERACTION_JS = """
             });
         } catch (err) {}
     };
+
+    window.pustakSetParagraphHindi = function(enable, paraMap) {
+        try {
+            document.querySelectorAll('.pustak-para-hindi').forEach(function(el) { el.remove(); });
+            if (!enable || !paraMap) return;
+            var ps = document.querySelectorAll('p');
+            var keys = Object.keys(paraMap).sort(function(a, b) { return Number(a) - Number(b); });
+            var values = keys.map(function(k) { return paraMap[k]; }).filter(function(v) { return v && String(v).trim().length > 0; });
+            var pIdx = 0;
+            for (var i = 0; i < ps.length && pIdx < values.length; i++) {
+                var p = ps[i];
+                var txt = (p.innerText || p.textContent || '').trim();
+                if (txt.length < 12) continue;
+                var d = document.createElement('div');
+                d.className = 'pustak-para-hindi';
+                d.textContent = values[pIdx];
+                p.insertAdjacentElement('afterend', d);
+                pIdx++;
+            }
+        } catch (err) {}
+    };
 })();
 """.trimIndent()
 
@@ -985,6 +1023,15 @@ private fun buildReaderCss(
         .pustak-hindi-gloss.blur-hint.revealed {
             filter: none;
             opacity: 0.9;
+        }
+        .pustak-para-hindi {
+            font-size: 0.86em;
+            line-height: 1.5;
+            color: $mutedHex;
+            border-left: 2px solid $accentHex;
+            padding: 4px 10px;
+            margin: -4px 0 14px 0;
+            opacity: 0.92;
         }
         html, body {
             background-color: $bgHex !important;

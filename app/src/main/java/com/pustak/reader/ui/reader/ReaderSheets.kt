@@ -349,7 +349,7 @@ fun ReaderSettingsSheet(
                     onParagraphHindiChange?.let { cb ->
                         SettingSwitchRow(
                             title = "Paragraph Hindi Toggle",
-                            subtitle = "Show muted Hindi translation under paragraphs (Classic mode)",
+                            subtitle = "Show muted Hindi translation under each paragraph",
                             checked = settings.paragraphHindiEnabled,
                             onCheckedChange = cb
                         )

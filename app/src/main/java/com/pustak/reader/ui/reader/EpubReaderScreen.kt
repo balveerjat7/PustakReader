@@ -334,6 +334,32 @@ fun EpubReaderScreen(
         }
     }
 
+    val paragraphHindiJson = remember(settings.paragraphHindiEnabled, paragraphHindiCache.size, currentChapterIndex) {
+        if (!settings.paragraphHindiEnabled || paragraphHindiCache.isEmpty()) "{}"
+        else {
+            val obj = JSONObject()
+            paragraphHindiCache.forEach { (idx, hi) -> obj.put(idx.toString(), hi) }
+            obj.toString()
+        }
+    }
+
+    LaunchedEffect(chapterBlocks, settings.paragraphHindiEnabled, settings.useWebViewEpubRenderer) {
+        if (!settings.paragraphHindiEnabled) return@LaunchedEffect
+        val targets = chapterBlocks.filter { it.type == BlockType.PARAGRAPH && it.text.length >= 12 }.take(18)
+        for (blk in targets) {
+            if (!paragraphHindiCache.containsKey(blk.index)) {
+                val res = app.dictionaryRepository.translateInline(
+                    text = blk.text.take(450),
+                    targetLangCode = "hi",
+                    targetLangName = "Hindi"
+                )
+                res.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                    paragraphHindiCache[blk.index] = it
+                }
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -355,6 +381,7 @@ fun EpubReaderScreen(
                     initialScrollFraction = if (currentChapterIndex == book.currentUnit) book.currentScrollFraction else 0f,
                     hindiHintsJson = hindiHintsJson,
                     savedWordsJson = savedWordsJson,
+                    paragraphHindiJson = paragraphHindiJson,
                     onScrollProgressChanged = { frac ->
                         scope.launch {
                             val pct = (((currentChapterIndex + frac) / totalChapters.coerceAtLeast(1)) * 100f)

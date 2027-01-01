@@ -751,7 +751,8 @@ fun PdfReaderScreen(
             onLineSpacingChange = {},
             onMarginChange = {},
             onReadingRulerChange = { scope.launch { app.preferences.setReadingRuler(it) } },
-            onVolumeTurnPageChange = { scope.launch { app.preferences.setVolumeButtonsTurnPage(it) } }
+            onVolumeTurnPageChange = { scope.launch { app.preferences.setVolumeButtonsTurnPage(it) } },
+            onLearnerLevelChange = { scope.launch { app.preferences.setLearnerLevel(it) } }
         )
     }
 
