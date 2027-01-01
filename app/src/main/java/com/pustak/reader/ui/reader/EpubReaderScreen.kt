@@ -223,20 +223,28 @@ fun EpubReaderScreen(
                 )
             }
             if (webSelectionText.isNotBlank()) {
-                Button(
-                    onClick = {
-                        val picked = webSelectionText.trim()
-                        actionTargetBlockIndex = 0
-                        actionTargetWord = picked
-                        actionTargetText = picked
-                    },
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = palette.accent,
+                    shadowElevation = 6.dp,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = if (showChrome) 96.dp else 28.dp)
+                        .navigationBarsPadding()
+                        .padding(bottom = if (showChrome) 118.dp else 20.dp)
+                        .clickable {
+                            val picked = webSelectionText.trim()
+                            actionTargetBlockIndex = 0
+                            actionTargetWord = picked
+                            actionTargetText = picked
+                        }
                 ) {
                     Text(
                         text = "Lookup \"${webSelectionText.take(22)}${if (webSelectionText.length > 22) "…" else ""}\"",
-                        maxLines = 1
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                     )
                 }
             }
@@ -564,8 +572,7 @@ fun EpubReaderScreen(
                         Slider(
                             value = currentChapterIndex.toFloat(),
                             onValueChange = { currentChapterIndex = it.toInt().coerceIn(0, totalChapters - 1) },
-                            valueRange = 0f..(totalChapters - 1).toFloat(),
-                            steps = (totalChapters - 2).coerceAtLeast(0)
+                            valueRange = 0f..(totalChapters - 1).toFloat()
                         )
                     }
                 }

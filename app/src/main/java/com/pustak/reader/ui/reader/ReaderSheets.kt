@@ -187,9 +187,8 @@ fun ReaderSettingsSheet(
                     }
                     Slider(
                         value = settings.fontSizeSp,
-                        onValueChange = onFontSizeChange,
+                        onValueChange = { onFontSizeChange(kotlin.math.round(it)) },
                         valueRange = 12f..34f,
-                        steps = 21,
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 8.dp)
@@ -663,7 +662,7 @@ fun WordActionSheet(
             }
 
             // Tabs
-            ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+            TabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
@@ -877,7 +876,7 @@ fun WordActionSheet(
                         FilterChip(
                             selected = false,
                             onClick = { showManageExternalDicts = true },
-                            label = { Text("+ Add App") },
+                            label = { Text("Add App") },
                             leadingIcon = {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             }

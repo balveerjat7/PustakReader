@@ -50,11 +50,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -402,32 +404,25 @@ private fun WeeklyBarChartCard(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(130.dp)
+                    .height(136.dp)
             ) {
                 val count = days.size.coerceAtLeast(1)
                 val slotWidth = size.width / count
                 val barWidth = (slotWidth * 0.52f).coerceAtMost(32.dp.toPx())
-
-                // Goal line
-                val goalY = size.height * (1f - (goalSeconds.toFloat() / maxVal).coerceIn(0f, 1f))
-                drawLine(
-                    color = goalLineColor,
-                    start = Offset(0f, goalY),
-                    end = Offset(size.width, goalY),
-                    strokeWidth = 2f
-                )
+                val chartTop = 8.dp.toPx()
+                val usableHeight = size.height - chartTop
 
                 days.forEachIndexed { index, day ->
                     val x = index * slotWidth + (slotWidth - barWidth) / 2f
                     // Track background
                     drawRoundRect(
                         color = trackColor,
-                        topLeft = Offset(x, 0f),
-                        size = Size(barWidth, size.height),
+                        topLeft = Offset(x, chartTop),
+                        size = Size(barWidth, usableHeight),
                         cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
                     )
                     // Value bar
-                    val barHeight = (day.seconds.toFloat() / maxVal * size.height).coerceIn(0f, size.height)
+                    val barHeight = (day.seconds.toFloat() / maxVal * usableHeight).coerceIn(0f, usableHeight)
                     if (barHeight > 0f) {
                         drawRoundRect(
                             color = barColor,
@@ -437,6 +432,16 @@ private fun WeeklyBarChartCard(
                         )
                     }
                 }
+
+                // Subtle dashed goal line drawn cleanly over tracks
+                val goalY = size.height - ((goalSeconds.toFloat() / maxVal).coerceIn(0f, 1f) * usableHeight)
+                drawLine(
+                    color = goalLineColor,
+                    start = Offset(0f, goalY),
+                    end = Offset(size.width, goalY),
+                    strokeWidth = 2f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                )
             }
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -444,6 +449,7 @@ private fun WeeklyBarChartCard(
                     Text(
                         text = day.shortLabel,
                         fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                         maxLines = 1
