@@ -903,18 +903,37 @@ fun EpubReaderScreen(
                         val pct = (((currentChapterIndex + 1).toFloat() / totalChapters.coerceAtLeast(1)) * 100f).toInt()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "Chapter ${currentChapterIndex + 1} / $totalChapters • $chapterDifficulty",
                                 color = palette.mutedText,
                                 fontSize = 12.sp
                             )
-                            Text(
-                                text = "$pct% read • Hold & drag to select",
-                                color = palette.mutedText,
-                                fontSize = 12.sp
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = palette.accent.copy(alpha = 0.16f),
+                                    modifier = Modifier.clickable { showRecapSheet = true }
+                                ) {
+                                    Text(
+                                        text = "Recap & Quiz",
+                                        color = palette.accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "$pct%",
+                                    color = palette.mutedText,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
                         if (totalChapters > 1) {
                             Slider(
@@ -953,12 +972,38 @@ fun EpubReaderScreen(
             onInlineHindiHintsChange = { enabled ->
                 scope.launch { app.preferences.setInlineHindiHints(enabled) }
             },
+            onTapToRevealChange = { enabled ->
+                scope.launch { app.preferences.setTapToRevealHindiHints(enabled) }
+            },
+            onParagraphHindiChange = { enabled ->
+                scope.launch { app.preferences.setParagraphHindi(enabled) }
+            },
+            onSavedWordsUnderlineChange = { enabled ->
+                scope.launch { app.preferences.setSavedWordsUnderline(enabled) }
+            },
             onLearnerLevelChange = { level ->
                 scope.launch { app.preferences.setLearnerLevel(level) }
             },
             onVolumeTurnPageChange = { enabled ->
                 scope.launch { app.preferences.setVolumeButtonsTurnPage(enabled) }
+            },
+            onPickCustomFont = {
+                fontPickerLauncher.launch(arrayOf("font/*", "application/x-font-ttf", "application/octet-stream"))
+            },
+            onClearCustomFont = {
+                scope.launch {
+                    app.preferences.setCustomFont("", "")
+                    Toast.makeText(context, "Reset to default font", Toast.LENGTH_SHORT).show()
+                }
             }
+        )
+    }
+
+    if (showRecapSheet) {
+        ChapterRecapSheet(
+            chapterTitle = currentChapterTitle,
+            recap = chapterRecap,
+            onDismiss = { showRecapSheet = false }
         )
     }
 
