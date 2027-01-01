@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -181,6 +182,20 @@ fun EpubReaderScreen(
         highlights.filter { it.unitIndex == currentChapterIndex }.associateBy { it.blockIndex }
     }
 
+    val haptic = LocalHapticFeedback.current
+    fun swipeChapter(delta: Int) {
+        val nextIndex = currentChapterIndex + delta
+        when {
+            nextIndex < 0 -> Toast.makeText(context, "First chapter", Toast.LENGTH_SHORT).show()
+            nextIndex >= totalChapters -> Toast.makeText(context, "Last chapter", Toast.LENGTH_SHORT).show()
+            else -> {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                currentChapterIndex = nextIndex
+                Toast.makeText(context, "Chapter ${nextIndex + 1} / $totalChapters", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -203,7 +218,8 @@ fun EpubReaderScreen(
                     onSelectionChanged = { webSelectionText = it },
                     onNavigateChapter = { idx ->
                         currentChapterIndex = idx.coerceIn(0, meta.chapters.lastIndex)
-                    }
+                    },
+                    onSwipeChapter = { delta -> swipeChapter(delta) }
                 )
             }
             if (webSelectionText.isNotBlank()) {
@@ -229,6 +245,25 @@ fun EpubReaderScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(currentChapterIndex, totalChapters) {
+                        var totalDragX = 0f
+                        val thresholdPx = 110.dp.toPx()
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDragX = 0f },
+                            onDragEnd = {
+                                if (totalDragX <= -thresholdPx) {
+                                    swipeChapter(1)
+                                } else if (totalDragX >= thresholdPx) {
+                                    swipeChapter(-1)
+                                }
+                                totalDragX = 0f
+                            },
+                            onDragCancel = { totalDragX = 0f },
+                            onHorizontalDrag = { _, dragAmount ->
+                                totalDragX += dragAmount
+                            }
+                        )
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null

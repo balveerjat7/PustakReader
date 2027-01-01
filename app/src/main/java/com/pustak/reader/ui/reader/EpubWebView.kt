@@ -103,6 +103,7 @@ fun EpubWebView(
     onTap: () -> Unit,
     onSelectionChanged: (String) -> Unit,
     onNavigateChapter: (Int) -> Unit,
+    onSwipeChapter: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -206,6 +207,11 @@ fun EpubWebView(
                             @JavascriptInterface
                             fun onTapPage() {
                                 post { onTap() }
+                            }
+
+                            @JavascriptInterface
+                            fun onSwipeChapter(delta: Int) {
+                                post { onSwipeChapter(delta) }
                             }
 
                             @JavascriptInterface
@@ -621,6 +627,42 @@ private val INJECTED_INTERACTION_JS = """
             PustakBridge.onSelection(txt);
         }, 140);
     });
+
+    // Smart horizontal swipe -> next/previous chapter
+    // Skips multi-touch, active text selection, tables, code blocks, images, and links
+    var touchStartX = 0, touchStartY = 0, touchStartTime = 0, ignoreSwipe = false;
+    document.addEventListener('touchstart', function(e) {
+        if (!e.touches || e.touches.length !== 1) {
+            ignoreSwipe = true;
+            return;
+        }
+        var target = e.target;
+        var sel = window.getSelection();
+        if (sel && sel.toString().trim().length > 0) {
+            ignoreSwipe = true;
+            return;
+        }
+        if (target && target.closest && target.closest('.pustak-table-wrap, table, pre, a, img')) {
+            ignoreSwipe = true;
+            return;
+        }
+        ignoreSwipe = false;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchStartTime = Date.now();
+    }, { passive: true });
+
+    document.addEventListener('touchend', function(e) {
+        if (ignoreSwipe || !e.changedTouches || e.changedTouches.length !== 1) return;
+        var dx = e.changedTouches[0].clientX - touchStartX;
+        var dy = e.changedTouches[0].clientY - touchStartY;
+        var dt = Date.now() - touchStartTime;
+        var sel = window.getSelection();
+        if (sel && sel.toString().trim().length > 0) return;
+        if (Math.abs(dx) > 95 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 550) {
+            PustakBridge.onSwipeChapter(dx < 0 ? 1 : -1);
+        }
+    }, { passive: true });
 
     function isFootnoteLink(a) {
         if (!a) return false;

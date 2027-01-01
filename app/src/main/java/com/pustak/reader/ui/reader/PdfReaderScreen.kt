@@ -13,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -235,6 +236,39 @@ fun PdfReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
+            .pointerInput(currentPageIndex, pageCount) {
+                var totalDragX = 0f
+                val thresholdPx = 90.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDragX = 0f },
+                    onDragEnd = {
+                        if (scale <= 1.05f && anchorWordIndex == null) {
+                            if (totalDragX <= -thresholdPx) {
+                                if (currentPageIndex < pageCount - 1) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentPageIndex++
+                                } else {
+                                    Toast.makeText(context, "Last page", Toast.LENGTH_SHORT).show()
+                                }
+                            } else if (totalDragX >= thresholdPx) {
+                                if (currentPageIndex > 0) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentPageIndex--
+                                } else {
+                                    Toast.makeText(context, "First page", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        totalDragX = 0f
+                    },
+                    onDragCancel = { totalDragX = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (scale <= 1.05f && anchorWordIndex == null) {
+                            totalDragX += dragAmount
+                        }
+                    }
+                )
+            }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     val newScale = (scale * zoom).coerceIn(1f, 4f)
