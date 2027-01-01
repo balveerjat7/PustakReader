@@ -4,8 +4,11 @@
     <!-- Optional internet access solely for online dictionary / translation fallback when tapped -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Android 11+ package visibility for external dictionary and translation intents -->
+    <!-- Android 11+ package visibility for external dictionary, translation, and TTS intents -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <intent>
             <action android:name="colordict.intent.action.SEARCH" />
         </intent>
