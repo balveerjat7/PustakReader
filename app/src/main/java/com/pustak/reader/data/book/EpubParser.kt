@@ -356,13 +356,19 @@ object EpubParser {
         )
     }
 
-    private fun findZipEntry(zip: ZipFile, path: String) =
-        zip.getEntry(path)
+    private fun findZipEntry(zip: ZipFile, path: String): java.util.zip.ZipEntry? {
+        val decoded = runCatching { java.net.URLDecoder.decode(path, "UTF-8") }.getOrDefault(path)
+        return zip.getEntry(path)
+            ?: zip.getEntry(decoded)
             ?: zip.getEntry(path.removePrefix("/"))
+            ?: zip.getEntry(decoded.removePrefix("/"))
             ?: zip.entries().asSequence().firstOrNull {
                 it.name.equals(path, ignoreCase = true) ||
-                    it.name.endsWith("/$path", ignoreCase = true)
+                    it.name.equals(decoded, ignoreCase = true) ||
+                    it.name.endsWith("/$path", ignoreCase = true) ||
+                    it.name.endsWith("/$decoded", ignoreCase = true)
             }
+    }
 
     private fun resolvePath(baseDir: String, relative: String): String {
         val cleanRel = relative.removePrefix("./").replace("%20", " ")

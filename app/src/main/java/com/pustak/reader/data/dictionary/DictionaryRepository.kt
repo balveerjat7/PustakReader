@@ -133,12 +133,13 @@ class DictionaryRepository(private val context: Context) {
                 connectTimeout = 6000
                 readTimeout = 6000
                 requestMethod = "GET"
+                setRequestProperty("User-Agent", "PustakReader/1.7 (Android)")
             }
             try {
                 if (conn.responseCode != 200) {
                     throw IllegalStateException("No online definition found for \"$cleaned\".")
                 }
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val arr = JSONArray(body)
                 val first = arr.getJSONObject(0)
                 val word = first.optString("word", cleaned)
@@ -164,8 +165,20 @@ class DictionaryRepository(private val context: Context) {
                 val definition = firstDef?.optString("definition", "Definition unavailable.") ?: "Definition unavailable."
                 val example = firstDef?.optString("example", "") ?: ""
 
-                // Also merge offline Hindi meaning if present
-                val offlineHindi = ensureLoaded()[cleaned]?.hindiMeaning.orEmpty()
+                // Merge offline Hindi meaning (with stemming) or cached online Hindi; otherwise fetch online
+                val hindi = lookupOffline(cleaned)?.hindiMeaning?.takeIf { it.isNotBlank() }
+                    ?: run {
+                        ensureOnlineCacheLoaded()
+                        onlineHindiCache[cleaned]
+                    }
+                    ?: run {
+                        val hiRes = translateInline(cleaned, "hi", "Hindi").getOrNull()?.trim().orEmpty()
+                        if (hiRes.isNotBlank() && isValidTranslation(cleaned, hiRes, "hi")) {
+                            onlineHindiCache[cleaned] = hiRes.substringBefore('/').substringBefore(',').trim()
+                            saveOnlineCache()
+                            hiRes
+                        } else ""
+                    }
 
                 DictionaryResult(
                     word = word,
@@ -173,7 +186,7 @@ class DictionaryRepository(private val context: Context) {
                     partOfSpeech = partOfSpeech,
                     definition = definition,
                     example = example,
-                    hindiMeaning = offlineHindi,
+                    hindiMeaning = hindi,
                     sourceLabel = "Online Dictionary"
                 )
             } finally {
@@ -197,29 +210,109 @@ class DictionaryRepository(private val context: Context) {
             }
         }
 
-        // Fallback to MyMemory public translation endpoint
+        // Split long paragraphs at sentence/space boundaries to avoid mid-word cuts (max 2 chunks / ~850 chars)
         runCatching {
-            val encodedText = URLEncoder.encode(cleaned.take(450), "UTF-8")
-            val url = URL("https://api.mymemory.translated.net/get?q=$encodedText&langpair=en|$targetLangCode")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 6000
-                requestMethod = "GET"
+            val chunks = splitForTranslation(cleaned, maxChunkLen = 420, maxChunks = 2)
+            val translatedParts = mutableListOf<String>()
+            for (chunk in chunks) {
+                val part = requestMyMemoryTranslation(chunk, targetLangCode, targetLangName)
+                if (part.isNotBlank()) translatedParts.add(part)
             }
-            try {
-                if (conn.responseCode != 200) {
-                    throw IllegalStateException("Translation service unavailable (HTTP ${conn.responseCode}).")
-                }
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                val json = JSONObject(body)
-                val translated = json.optJSONObject("responseData")?.optString("translatedText", "").orEmpty()
-                if (translated.isBlank()) {
-                    throw IllegalStateException("No $targetLangName translation returned.")
-                }
-                translated
-            } finally {
-                conn.disconnect()
+            val joined = translatedParts.joinToString(" ").trim()
+            if (joined.isBlank()) {
+                throw IllegalStateException("No $targetLangName translation returned.")
             }
+            joined
+        }
+    }
+
+    private fun requestMyMemoryTranslation(
+        chunk: String,
+        targetLangCode: String,
+        targetLangName: String
+    ): String {
+        val encodedText = URLEncoder.encode(chunk, "UTF-8")
+        val url = URL("https://api.mymemory.translated.net/get?q=$encodedText&langpair=en|$targetLangCode")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6000
+            readTimeout = 7000
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "PustakReader/1.7 (Android)")
+        }
+        return try {
+            if (conn.responseCode != 200) {
+                throw IllegalStateException("Translation service unavailable (HTTP ${conn.responseCode}).")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(body)
+            val status = json.optInt("responseStatus", 200)
+            if (status != 200) {
+                val details = json.optString("responseDetails", "").take(80)
+                throw IllegalStateException(
+                    if (details.isNotBlank()) "Translation limit/error: $details"
+                    else "Translation service temporarily unavailable ($status)."
+                )
+            }
+            val translated = json.optJSONObject("responseData")?.optString("translatedText", "").orEmpty().trim()
+            if (!isValidTranslation(chunk, translated, targetLangCode)) {
+                throw IllegalStateException("Translation service returned an invalid response. Please try again later.")
+            }
+            translated
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        internal fun isValidTranslation(source: String, translated: String, targetLangCode: String): Boolean {
+            val clean = translated.trim()
+            if (clean.isBlank()) return false
+            val upper = clean.uppercase()
+            if (upper.startsWith("MYMEMORY WARNING") ||
+                upper.contains("QUERY LENGTH LIMIT") ||
+                upper.contains("PLEASE SELECT TWO DISTINCT") ||
+                upper.contains("INVALID TARGET LANGUAGE") ||
+                upper.contains("NO QUERY SPECIFIED") ||
+                upper.contains("YOU USED ALL AVAILABLE FREE TRANSLATIONS")
+            ) {
+                return false
+            }
+            if (targetLangCode == "hi" && clean.equals(source.trim(), ignoreCase = true)) {
+                return false
+            }
+            return true
+        }
+
+        internal fun splitForTranslation(text: String, maxChunkLen: Int = 420, maxChunks: Int = 2): List<String> {
+            val normalized = text.replace(Regex("\\s+"), " ").trim()
+            if (normalized.isEmpty()) return emptyList()
+            if (normalized.length <= maxChunkLen) return listOf(normalized)
+
+            val result = mutableListOf<String>()
+            var start = 0
+            while (start < normalized.length && result.size < maxChunks) {
+                val hardEnd = (start + maxChunkLen).coerceAtMost(normalized.length)
+                val end = if (hardEnd >= normalized.length) {
+                    hardEnd
+                } else {
+                    val window = normalized.substring(start, hardEnd)
+                    val sentenceCut = maxOf(
+                        window.lastIndexOf(". "),
+                        window.lastIndexOf("! "),
+                        window.lastIndexOf("? ")
+                    )
+                    if (sentenceCut >= maxChunkLen / 2) {
+                        start + sentenceCut + 1
+                    } else {
+                        val spaceCut = window.lastIndexOf(' ')
+                        if (spaceCut >= maxChunkLen / 3) start + spaceCut else hardEnd
+                    }
+                }
+                val chunk = normalized.substring(start, end).trim()
+                if (chunk.isNotEmpty()) result.add(chunk)
+                start = end
+            }
+            return result
         }
     }
 
@@ -249,7 +342,7 @@ class DictionaryRepository(private val context: Context) {
             }
             val topTitle = try {
                 if (searchConn.responseCode == 200) {
-                    val body = searchConn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    val body = searchConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                     val hits = JSONObject(body).optJSONObject("query")?.optJSONArray("search")
                     if (hits != null && hits.length() > 0) {
                         hits.getJSONObject(0).optString("title", "").takeIf { it.isNotBlank() }
@@ -276,11 +369,11 @@ class DictionaryRepository(private val context: Context) {
             readTimeout = 6000
             instanceFollowRedirects = true
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "PustakReader/1.0 (Android Ebook Reader)")
+            setRequestProperty("User-Agent", "PustakReader/1.7 (Android Ebook Reader)")
         }
         return try {
             if (conn.responseCode != 200) return null
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(body)
             val extract = json.optString("extract", "").trim()
             if (extract.isBlank()) return null
@@ -335,6 +428,7 @@ class DictionaryRepository(private val context: Context) {
         if (cacheLoaded) return
         synchronized(cacheLock) {
             if (cacheLoaded) return
+            var purgedAny = false
             runCatching {
                 val f = cacheFile()
                 if (f.exists()) {
@@ -343,13 +437,16 @@ class DictionaryRepository(private val context: Context) {
                     while (keys.hasNext()) {
                         val k = keys.next()
                         val v = obj.optString(k, "").trim()
-                        if (k.isNotBlank() && v.isNotBlank()) {
+                        if (k.isNotBlank() && isValidTranslation(k, v, "hi") && v.length <= 40) {
                             onlineHindiCache[k.lowercase()] = v
+                        } else {
+                            purgedAny = true
                         }
                     }
                 }
             }
             cacheLoaded = true
+            if (purgedAny) saveOnlineCache()
         }
     }
 
@@ -360,7 +457,13 @@ class DictionaryRepository(private val context: Context) {
                 onlineHindiCache.forEach { (k, v) ->
                     obj.put(k, v)
                 }
-                cacheFile().writeText(obj.toString(), Charsets.UTF_8)
+                val target = cacheFile()
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                tmp.writeText(obj.toString(), Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(obj.toString(), Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
         }
     }
@@ -421,7 +524,7 @@ class DictionaryRepository(private val context: Context) {
                     semaphore.withPermit {
                         val res = translateInline(word, "hi", "Hindi")
                         val raw = res.getOrNull()?.substringBefore('/')?.substringBefore(',')?.trim().orEmpty()
-                        if (raw.isNotBlank() && !raw.equals(word, ignoreCase = true) && raw.length <= 36) {
+                        if (isValidTranslation(word, raw, "hi") && raw.length <= 36) {
                             onlineHindiCache[word] = raw
                             synchronized(combined) { combined[word] = raw }
                             addedAny = true

@@ -167,15 +167,27 @@ fun EpubWebView(
         )
     }
     val latestSettings by rememberUpdatedState(settings)
-    val latestHindiHintsJson by rememberUpdatedState(hindiHintsJson)
-    val latestSavedWordsJson by rememberUpdatedState(savedWordsJson)
-    val latestParagraphHindiJson by rememberUpdatedState(paragraphHindiJson)
+    val latestHindiHintsJson by rememberUpdatedState(hindiHintsJson.ifBlank { "{}" })
+    val latestSavedWordsJson by rememberUpdatedState(savedWordsJson.ifBlank { "[]" })
+    val latestParagraphHindiJson by rememberUpdatedState(paragraphHindiJson.ifBlank { "{}" })
     val latestCssString by rememberUpdatedState(cssString)
+    val latestChapterIndex by rememberUpdatedState(currentChapterIndex)
+    val latestChapters by rememberUpdatedState(chapters)
+    val latestZipFile by rememberUpdatedState(zipFile)
+    val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
+    val latestOnNavigateChapter by rememberUpdatedState(onNavigateChapter)
+    val latestOnSwipeChapter by rememberUpdatedState(onSwipeChapter)
+    val latestOnScrollProgressChanged by rememberUpdatedState(onScrollProgressChanged)
 
     // Re-inject CSS whenever user adjusts theme, font size, font family, spacing, or margins
     LaunchedEffect(webViewRef, cssString) {
         val wv = webViewRef ?: return@LaunchedEffect
-        val escapedCss = cssString.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+        val escapedCss = cssString
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\r", " ")
+            .replace("\n", " ")
         wv.evaluateJavascript(
             """
             (function() {
@@ -209,9 +221,10 @@ fun EpubWebView(
         val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
         val hintsFlag = if (settings.inlineHindiHintsEnabled) "true" else "false"
         val revealFlag = if (settings.tapToRevealHindiHints) "true" else "false"
-        val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson else "[]"
+        val safeHints = hindiHintsJson.ifBlank { "{}" }
+        val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson.ifBlank { "[]" } else "[]"
         wv.evaluateJavascript(
-            "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $hindiHintsJson, $activeSaved);",
+            "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $safeHints, $activeSaved);",
             null
         )
     }
@@ -219,8 +232,9 @@ fun EpubWebView(
     LaunchedEffect(webViewRef, settings.paragraphHindiEnabled, paragraphHindiJson) {
         val wv = webViewRef ?: return@LaunchedEffect
         val paraFlag = if (settings.paragraphHindiEnabled) "true" else "false"
+        val safePara = paragraphHindiJson.ifBlank { "{}" }
         wv.evaluateJavascript(
-            "if (window.pustakSetParagraphHindi) window.pustakSetParagraphHindi($paraFlag, $paragraphHindiJson);",
+            "if (window.pustakSetParagraphHindi) window.pustakSetParagraphHindi($paraFlag, $safePara);",
             null
         )
     }
@@ -228,7 +242,7 @@ fun EpubWebView(
     LaunchedEffect(webViewRef, chapterUrl) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (wv.url?.substringBefore('#') != chapterUrl) {
-            onSelectionChanged("")
+            latestOnSelectionChanged("")
             wv.loadUrl(chapterUrl)
         }
     }
@@ -256,22 +270,22 @@ fun EpubWebView(
                         object {
                             @JavascriptInterface
                             fun onSelection(text: String) {
-                                post { onSelectionChanged(text.trim()) }
+                                post { latestOnSelectionChanged(text.trim()) }
                             }
 
                             @JavascriptInterface
                             fun onTapPage() {
-                                post { onTap() }
+                                post { latestOnTap() }
                             }
 
                             @JavascriptInterface
                             fun onSwipeChapter(delta: Int) {
-                                post { onSwipeChapter(delta) }
+                                post { latestOnSwipeChapter(delta) }
                             }
 
                             @JavascriptInterface
                             fun onScrollProgress(fraction: Float) {
-                                post { onScrollProgressChanged(fraction.coerceIn(0f, 1f)) }
+                                post { latestOnScrollProgressChanged(fraction.coerceIn(0f, 1f)) }
                             }
 
                             @JavascriptInterface
@@ -289,7 +303,7 @@ fun EpubWebView(
 
                             @JavascriptInterface
                             fun onImageClick(srcUrl: String, altText: String) {
-                                val zip = zipFile ?: return
+                                val zip = latestZipFile ?: return
                                 scope.launch {
                                     val bmp = withContext(Dispatchers.IO) {
                                         val parsedPath = Uri.decode(
@@ -316,7 +330,6 @@ fun EpubWebView(
                         ): WebResourceResponse? {
                             val reqUrl = request?.url ?: return null
                             if (reqUrl.host != VIRTUAL_HOST) return super.shouldInterceptRequest(view, request)
-                            val zip = zipFile ?: return null
                             val rawPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty())
                             if (rawPath == "__pustak_custom_font__" && latestSettings.customFontPath.isNotBlank()) {
                                 val fontFile = File(latestSettings.customFontPath)
@@ -329,6 +342,7 @@ fun EpubWebView(
                                 }
                                 return null
                             }
+                            val zip = latestZipFile ?: return null
                             val entry = findEntry(zip, rawPath) ?: return null
 
                             val mimeType = guessMimeType(entry.name)
@@ -374,41 +388,52 @@ fun EpubWebView(
                                 val targetPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty()).substringBefore('#')
                                 val fragment = reqUrl.fragment?.takeIf { it.isNotBlank() }
                                 val targetFile = targetPath.substringAfterLast('/')
-                                val matchedChapter = chapters.firstOrNull { ch ->
+                                val curChapters = latestChapters
+                                val curIndex = latestChapterIndex
+                                val matchedChapter = curChapters.firstOrNull { ch ->
                                     val chPath = ch.href.substringBefore('#').removePrefix("/")
                                     chPath.equals(targetPath, ignoreCase = true) ||
                                         chPath.substringAfterLast('/').equals(targetFile, ignoreCase = true)
                                 }
 
-                                // Cross-chapter footnote popup preview if fragment looks like a note
+                                // Cross-chapter footnote popup preview on Dispatchers.IO
                                 if (matchedChapter != null && fragment != null && isFootnoteFragment(fragment)) {
-                                    val zip = zipFile
+                                    val zip = latestZipFile
                                     if (zip != null) {
-                                        val noteText = extractFootnoteFromZip(zip, matchedChapter.href, fragment)
-                                        if (!noteText.isNullOrBlank()) {
-                                            footnotePopup = FootnotePopupData(
-                                                title = "Note",
-                                                content = noteText,
-                                                targetChapterIndex = matchedChapter.index,
-                                                targetFragment = fragment
-                                            )
-                                            return true
+                                        val savedScrollY = view?.scrollY ?: 0
+                                        scope.launch {
+                                            val noteText = withContext(Dispatchers.IO) {
+                                                extractFootnoteFromZip(zip, matchedChapter.href, fragment)
+                                            }
+                                            if (!noteText.isNullOrBlank()) {
+                                                footnotePopup = FootnotePopupData(
+                                                    title = "Note",
+                                                    content = noteText,
+                                                    targetChapterIndex = matchedChapter.index,
+                                                    targetFragment = fragment
+                                                )
+                                            } else {
+                                                jumpBackPoint = LinkBackPoint(curIndex, savedScrollY)
+                                                pendingFragment = fragment
+                                                latestOnNavigateChapter(matchedChapter.index)
+                                            }
                                         }
+                                        return true
                                     }
                                 }
 
                                 // Same-chapter anchor link: save jump-back point & scroll smoothly
-                                if (matchedChapter != null && matchedChapter.index == currentChapterIndex && fragment != null) {
-                                    jumpBackPoint = LinkBackPoint(currentChapterIndex, view?.scrollY ?: 0)
+                                if (matchedChapter != null && matchedChapter.index == curIndex && fragment != null) {
+                                    jumpBackPoint = LinkBackPoint(curIndex, view?.scrollY ?: 0)
                                     view?.scrollToFragment(fragment)
                                     return true
                                 }
 
                                 // Cross-chapter internal link: save jump-back point & navigate with target fragment
                                 if (matchedChapter != null) {
-                                    jumpBackPoint = LinkBackPoint(currentChapterIndex, view?.scrollY ?: 0)
+                                    jumpBackPoint = LinkBackPoint(curIndex, view?.scrollY ?: 0)
                                     pendingFragment = fragment
-                                    onNavigateChapter(matchedChapter.index)
+                                    latestOnNavigateChapter(matchedChapter.index)
                                     return true
                                 }
                             }
@@ -476,11 +501,11 @@ fun EpubWebView(
             AssistChip(
                 onClick = {
                     jumpBackPoint = null
-                    if (backPoint.chapterIndex == currentChapterIndex) {
+                    if (backPoint.chapterIndex == latestChapterIndex) {
                         webViewRef?.scrollTo(0, backPoint.scrollY)
                     } else {
                         pendingRestoreScrollY = backPoint.scrollY
-                        onNavigateChapter(backPoint.chapterIndex)
+                        latestOnNavigateChapter(backPoint.chapterIndex)
                     }
                 },
                 label = { Text("Back to Ch. ${backPoint.chapterIndex + 1}") },
@@ -529,9 +554,9 @@ fun EpubWebView(
                 if (note.targetChapterIndex != null && note.targetFragment != null) {
                     TextButton(
                         onClick = {
-                            jumpBackPoint = LinkBackPoint(currentChapterIndex, webViewRef?.scrollY ?: 0)
+                            jumpBackPoint = LinkBackPoint(latestChapterIndex, webViewRef?.scrollY ?: 0)
                             pendingFragment = note.targetFragment
-                            onNavigateChapter(note.targetChapterIndex)
+                            latestOnNavigateChapter(note.targetChapterIndex)
                             footnotePopup = null
                         }
                     ) {
@@ -668,12 +693,17 @@ private fun WebView.scrollToFragment(fragment: String) {
     )
 }
 
-private fun findEntry(zip: ZipFile, rawPath: String) =
-    zip.getEntry(rawPath)
+private fun findEntry(zip: ZipFile, rawPath: String): java.util.zip.ZipEntry? {
+    val decoded = runCatching { Uri.decode(rawPath) }.getOrDefault(rawPath)
+    return zip.getEntry(rawPath)
+        ?: zip.getEntry(decoded)
         ?: zip.entries().asSequence().firstOrNull {
             it.name.equals(rawPath, ignoreCase = true) ||
-                it.name.endsWith("/$rawPath", ignoreCase = true)
+                it.name.equals(decoded, ignoreCase = true) ||
+                it.name.endsWith("/$rawPath", ignoreCase = true) ||
+                it.name.endsWith("/$decoded", ignoreCase = true)
         }
+}
 
 private fun isFootnoteFragment(fragment: String): Boolean {
     val lower = fragment.lowercase()
@@ -688,7 +718,7 @@ private fun isFootnoteFragment(fragment: String): Boolean {
 private fun extractFootnoteFromZip(zip: ZipFile, chapterHref: String, fragment: String): String? {
     val cleanHref = chapterHref.substringBefore('#').removePrefix("/")
     val entry = findEntry(zip, cleanHref) ?: return null
-    val html = runCatching { zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).readText() }
+    val html = runCatching { zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() } }
         .getOrNull() ?: return null
     val escaped = Regex.escape(fragment)
     val blockRegex = Regex("(?is)<(?:aside|div|p|li|dd|span)[^>]*(?:id|name)=[\"']$escaped[\"'][^>]*>(.*?)</(?:aside|div|p|li|dd|span)>")
@@ -759,7 +789,7 @@ private val INJECTED_INTERACTION_JS = """
             ignoreSwipe = true;
             return;
         }
-        if (target && target.closest && target.closest('.pustak-table-wrap, table, pre, a, img')) {
+        if (target && target.closest && target.closest('.pustak-table-wrap, table, pre, a, img, .pustak-hindi-gloss')) {
             ignoreSwipe = true;
             return;
         }
@@ -795,6 +825,12 @@ private val INJECTED_INTERACTION_JS = """
         }
         if (a.closest && a.closest('sup')) return true;
         return false;
+    }
+
+    function pustakCleanParaKey(el) {
+        var clone = el.cloneNode(true);
+        clone.querySelectorAll('.pustak-hindi-gloss, .pustak-para-hindi').forEach(function(g) { g.remove(); });
+        return (clone.textContent || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 45);
     }
 
     document.addEventListener('click', function(e) {
@@ -845,9 +881,11 @@ private val INJECTED_INTERACTION_JS = """
     // Safe one-shot English Learning enhancer (Bionic Reading + Tap-to-Reveal Hindi Hints + Saved Words underline)
     window.pustakApplyLearning = function(enableBionic, enableHints, tapToReveal, hintsMap, savedWordsArr) {
         try {
+            // 1. Remove any previously injected glosses / restore saved leaf block HTML (reverse order for safety)
             document.querySelectorAll('.pustak-hindi-gloss').forEach(function(el) { el.remove(); });
-            document.querySelectorAll('p[data-pustak-orig]').forEach(function(p) {
-                p.innerHTML = p.getAttribute('data-pustak-orig');
+            var savedOrigEls = Array.prototype.slice.call(document.querySelectorAll('[data-pustak-orig]'));
+            savedOrigEls.reverse().forEach(function(el) {
+                el.innerHTML = el.getAttribute('data-pustak-orig');
             });
 
             var savedSet = {};
@@ -863,22 +901,27 @@ private val INJECTED_INTERACTION_JS = """
 
             if (!enableBionic && !enableHints && !hasSaved) return;
 
+            var blockSel = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th, dd, dt, figcaption';
             var seenHint = {};
             var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
             var nodes = [];
             var n;
             while ((n = walker.nextNode())) {
-                if (!n.parentElement) continue;
-                var tag = n.parentElement.tagName.toLowerCase();
-                if (tag === 'script' || tag === 'style' || tag === 'code' || tag === 'pre' || tag === 'a') continue;
+                var parent = n.parentElement;
+                if (!parent) continue;
+                if (parent.closest('.pustak-para-hindi, .pustak-hindi-gloss, .pustak-saved-word, script, style, code, pre, a, svg, button')) continue;
                 if (n.nodeValue && n.nodeValue.trim().length > 0) nodes.push(n);
             }
 
+            // Snapshot original HTML on every leaf block before mutating text nodes
             nodes.forEach(function(textNode) {
-                var p = textNode.parentElement.closest('p');
-                if (p && !p.hasAttribute('data-pustak-orig')) {
-                    p.setAttribute('data-pustak-orig', p.innerHTML);
+                var blk = textNode.parentElement && textNode.parentElement.closest ? textNode.parentElement.closest(blockSel) : null;
+                if (blk && !blk.hasAttribute('data-pustak-orig')) {
+                    blk.setAttribute('data-pustak-orig', blk.innerHTML);
                 }
+            });
+
+            nodes.forEach(function(textNode) {
                 var text = textNode.nodeValue;
                 var parts = text.split(/([A-Za-z]+)/);
                 var frag = document.createDocumentFragment();
@@ -911,7 +954,9 @@ private val INJECTED_INTERACTION_JS = """
                             seenHint[lower] = true;
                             var g = document.createElement('span');
                             g.className = tapToReveal ? 'pustak-hindi-gloss blur-hint' : 'pustak-hindi-gloss';
-                            g.textContent = ' (' + hintsMap[lower].split('/')[0].trim() + ')';
+                            g.setAttribute('role', 'button');
+                            g.setAttribute('aria-label', 'Hindi meaning');
+                            g.textContent = ' ' + hintsMap[lower].split('/')[0].trim() + ' ';
                             frag.appendChild(g);
                             changed = true;
                         }
@@ -931,18 +976,17 @@ private val INJECTED_INTERACTION_JS = """
         try {
             document.querySelectorAll('.pustak-para-hindi').forEach(function(el) { el.remove(); });
             if (!enable || !paraMap) return;
-            var ps = document.querySelectorAll('p');
-            for (var i = 0; i < ps.length; i++) {
-                var p = ps[i];
-                var raw = (p.innerText || p.textContent || '').toLowerCase().replace(/\s+/g, ' ').trim();
-                if (raw.length < 12) continue;
-                var key = raw.slice(0, 60);
+            var blocks = document.querySelectorAll('p, blockquote, li');
+            for (var i = 0; i < blocks.length; i++) {
+                var el = blocks[i];
+                var key = pustakCleanParaKey(el);
+                if (key.length < 8) continue;
                 var hi = paraMap[key];
                 if (!hi) continue;
                 var d = document.createElement('div');
                 d.className = 'pustak-para-hindi';
                 d.textContent = hi;
-                p.insertAdjacentElement('afterend', d);
+                el.insertAdjacentElement('afterend', d);
             }
         } catch (err) {}
     };
@@ -981,12 +1025,14 @@ private fun buildReaderCss(
     val dividerHex = colorToCssHex(dividerArgb)
     val surfaceHex = colorToCssHex(surfaceArgb)
     val zebraBg = if (isDark) "rgba(255,255,255,0.04)" else "rgba(0,0,0,0.03)"
-    val hasCustomFont = settings.customFontPath.isNotBlank() && File(settings.customFontPath).exists()
-    val fontFaceRule = if (hasCustomFont) {
+    val customFontFile = settings.customFontPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+    val hasCustomFont = customFontFile != null
+    val fontFaceRule = if (customFontFile != null) {
+        val cacheBust = "${customFontFile.lastModified()}_${customFontFile.name.hashCode()}"
         """
         @font-face {
             font-family: 'PustakCustomFont';
-            src: url('$VIRTUAL_ORIGIN/__pustak_custom_font__');
+            src: url('$VIRTUAL_ORIGIN/__pustak_custom_font__?v=$cacheBust');
             font-display: swap;
         }
         """.trimIndent()
@@ -1007,21 +1053,30 @@ private fun buildReaderCss(
             text-underline-offset: 3px;
         }
         .pustak-hindi-gloss {
-            font-size: 0.72em;
-            opacity: 0.78;
-            font-weight: 500;
+            display: inline-block;
+            font-size: 0.74em;
+            line-height: 1.25;
+            font-weight: 600;
             color: $accentHex;
+            background: rgba(128,128,128,0.12);
+            border-radius: 5px;
+            padding: 0px 4px;
+            margin: 0 3px;
+            vertical-align: baseline;
             cursor: pointer;
-            transition: filter 0.18s ease, opacity 0.18s ease;
+            transition: color 0.16s ease, text-shadow 0.16s ease, background 0.16s ease;
         }
         .pustak-hindi-gloss.blur-hint {
-            filter: blur(4px);
-            opacity: 0.55;
+            color: transparent !important;
+            text-shadow: 0 0 6px $accentHex;
+            background: rgba(128,128,128,0.20);
             user-select: none;
+            -webkit-user-select: none;
         }
         .pustak-hindi-gloss.blur-hint.revealed {
-            filter: none;
-            opacity: 0.9;
+            color: $accentHex !important;
+            text-shadow: none;
+            background: rgba(128,128,128,0.12);
         }
         .pustak-para-hindi {
             font-size: 0.86em;
@@ -1029,8 +1084,8 @@ private fun buildReaderCss(
             color: $mutedHex;
             border-left: 2px solid $accentHex;
             padding: 4px 10px;
-            margin: -4px 0 14px 0;
-            opacity: 0.92;
+            margin: -2px 0 14px 0;
+            opacity: 0.94;
         }
         html, body {
             background-color: $bgHex !important;

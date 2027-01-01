@@ -69,7 +69,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val app = application as PustakApplication
-        val initialViewUri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+        val initialViewUri = if (savedInstanceState == null) {
+            intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+        } else null
 
         setContent {
             val settings by app.preferences.settingsFlow.collectAsState(initial = ReaderSettings())
@@ -289,6 +291,7 @@ class MainActivity : ComponentActivity() {
                     composable("vocabulary") {
                         VocabularyScreen(
                             entries = vocabEntries,
+                            defaultExternalDict = settings.defaultExternalDict,
                             onBack = { navController.popBackStack() },
                             onDelete = { entry ->
                                 scope.launch { app.database.vocabDao().delete(entry) }
@@ -300,7 +303,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable("stats") {
-                        val masteredCount = remember(vocabEntries) { vocabEntries.count { it.masteryLevel >= 2 } }
+                        val masteredCount = remember(vocabEntries) { vocabEntries.count { it.masteryLevel >= 3 } }
                         StatsScreen(
                             dailySummaries = dailySummaries,
                             recentSessions = recentSessions,

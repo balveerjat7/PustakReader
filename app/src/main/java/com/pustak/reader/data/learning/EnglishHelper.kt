@@ -515,4 +515,15 @@ object EnglishHelper {
             .map { it.trim() }
             .filter { it.length >= 3 }
     }
+
+    /**
+     * Produces a stable normalized key for matching English paragraphs between
+     * Kotlin (EpubParser) and WebView DOM even when inline Hindi glosses, bionic
+     * bold tags, drop caps, or smart punctuation are present.
+     */
+    fun paragraphKey(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("[^a-z0-9]"), "")
+            .take(45)
+    }
 }

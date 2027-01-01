@@ -51,6 +51,13 @@ class TtsController(context: Context) {
     }
 
     init {
+        initEngine()
+    }
+
+    private fun initEngine() {
+        runCatching { tts?.shutdown() }
+        isReady = false
+        initFailed = false
         tts = TextToSpeech(appContext) { status ->
             mainHandler.post {
                 if (status == TextToSpeech.SUCCESS) {
@@ -65,23 +72,29 @@ class TtsController(context: Context) {
                         Locale.forLanguageTag("en-IN"),
                         Locale.US,
                         Locale.UK,
+                        Locale.ENGLISH,
                         Locale.getDefault()
                     )
+                    var languageSet = false
                     for (loc in preferredLocales) {
-                        val res = engine.setLanguage(loc)
+                        val res = runCatching { engine.setLanguage(loc) }
+                            .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
                         if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                            languageSet = true
                             break
                         }
                     }
 
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {}
+
                         override fun onDone(utteranceId: String?) {
-                            if (utteranceId == "sentence_play" && isPlaying) {
+                            if (utteranceId == "sentence_play") {
                                 mainHandler.post {
                                     if (!isPlaying) return@post
                                     if (currentSentenceIndex < queueSentences.lastIndex) {
                                         currentSentenceIndex++
+                                        currentSentenceText = queueSentences.getOrNull(currentSentenceIndex).orEmpty()
                                         val delayMs = if (shadowingMode) 2500L else 180L
                                         mainHandler.postDelayed(nextRunnable, delayMs)
                                     } else {
@@ -93,13 +106,23 @@ class TtsController(context: Context) {
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            if (utteranceId == "sentence_play") {
-                                mainHandler.post { stop() }
-                            }
+                            handleTtsError(utteranceId)
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            handleTtsError(utteranceId)
                         }
                     })
                     isReady = true
                     initFailed = false
+
+                    if (!languageSet) {
+                        Toast.makeText(
+                            appContext,
+                            "English voice data missing. Download English voice in Phone Settings → Text-to-speech.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
 
                     // Flush any queued word or Read Aloud request tapped during initialization
                     pendingWord?.let { (w, slow) ->
@@ -112,9 +135,11 @@ class TtsController(context: Context) {
                     }
                 } else {
                     initFailed = true
+                    pendingWord = null
+                    pendingSentences = null
                     Toast.makeText(
                         appContext,
-                        "Text-to-Speech unavailable. Check Google Speech Services in phone settings.",
+                        "Text-to-Speech unavailable. Install/enable Google Speech Services in phone settings.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -122,30 +147,55 @@ class TtsController(context: Context) {
         }
     }
 
+    private fun handleTtsError(utteranceId: String?) {
+        mainHandler.post {
+            if (utteranceId == "sentence_play") {
+                stop()
+            }
+            Toast.makeText(
+                appContext,
+                "Could not play speech. Check phone TTS engine & media volume.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     fun speakWord(word: String, slow: Boolean = false) {
         val clean = word.trim()
         if (clean.isEmpty()) return
         if (!isReady) {
+            pendingWord = clean to slow
             if (initFailed) {
-                Toast.makeText(appContext, "Speech engine not available on this device.", Toast.LENGTH_SHORT).show()
-            } else {
-                pendingWord = clean to slow
+                initEngine()
             }
             return
         }
         mainHandler.removeCallbacks(nextRunnable)
         isPlaying = false
-        tts?.setSpeechRate(if (slow) 0.58f else 0.95f)
-        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "word_pronounce")
+        val engine = tts ?: run {
+            pendingWord = clean to slow
+            initEngine()
+            return
+        }
+        engine.setSpeechRate(if (slow) 0.58f else 0.95f)
+        val res = runCatching {
+            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "word_pronounce")
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (res == TextToSpeech.ERROR) {
+            Toast.makeText(
+                appContext,
+                "Speech playback failed. Check TTS voice data & volume in phone settings.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     fun startReadAloud(sentences: List<String>, startIndex: Int = 0, rate: Float = speechRate) {
         if (sentences.isEmpty()) return
         if (!isReady) {
+            pendingSentences = Triple(sentences, startIndex, rate)
             if (initFailed) {
-                Toast.makeText(appContext, "Speech engine not available on this device.", Toast.LENGTH_SHORT).show()
-            } else {
-                pendingSentences = Triple(sentences, startIndex, rate)
+                initEngine()
             }
             return
         }
@@ -169,7 +219,7 @@ class TtsController(context: Context) {
     fun pause() {
         isPlaying = false
         mainHandler.removeCallbacks(nextRunnable)
-        tts?.stop()
+        runCatching { tts?.stop() }
     }
 
     fun nextSentence() {
@@ -188,7 +238,7 @@ class TtsController(context: Context) {
 
     fun updateRate(newRate: Float) {
         speechRate = newRate.coerceIn(0.6f, 1.5f)
-        tts?.setSpeechRate(speechRate)
+        runCatching { tts?.setSpeechRate(speechRate) }
     }
 
     fun stop() {
@@ -198,11 +248,16 @@ class TtsController(context: Context) {
         currentSentenceIndex = 0
         totalSentences = 0
         queueSentences = emptyList()
-        tts?.stop()
+        runCatching { tts?.stop() }
     }
 
     fun release() {
         stop()
+        mainHandler.removeCallbacksAndMessages(null)
+        pendingWord = null
+        pendingSentences = null
+        isReady = false
+        initFailed = false
         runCatching { tts?.shutdown() }
         tts = null
     }
@@ -210,8 +265,19 @@ class TtsController(context: Context) {
     private fun speakCurrentSentence() {
         val text = queueSentences.getOrNull(currentSentenceIndex) ?: return stop()
         currentSentenceText = text
-        tts?.setSpeechRate(speechRate)
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sentence_play")
+        val engine = tts ?: return stop()
+        engine.setSpeechRate(speechRate)
+        val res = runCatching {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sentence_play")
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (res == TextToSpeech.ERROR) {
+            stop()
+            Toast.makeText(
+                appContext,
+                "Could not start Read Aloud. Check phone TTS engine & English voice data.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 }
 

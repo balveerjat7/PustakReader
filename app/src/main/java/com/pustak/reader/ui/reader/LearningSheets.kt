@@ -49,9 +49,11 @@ fun formatBionicText(
     text: String,
     enabled: Boolean,
     savedWords: Set<String> = emptySet(),
-    savedUnderlineColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color(0xFF8C5A2B)
+    savedUnderlineColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color(0xFF8C5A2B),
+    hintWords: Set<String> = emptySet(),
+    hintHighlightColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color(0xFF2E6F5E)
 ): AnnotatedString {
-    if ((!enabled && savedWords.isEmpty()) || text.isEmpty()) return buildAnnotatedString { append(text) }
+    if ((!enabled && savedWords.isEmpty() && hintWords.isEmpty()) || text.isEmpty()) return buildAnnotatedString { append(text) }
     return buildAnnotatedString {
         var i = 0
         while (i < text.length) {
@@ -59,14 +61,21 @@ fun formatBionicText(
                 val start = i
                 while (i < text.length && text[i].isLetter()) i++
                 val word = text.substring(start, i)
-                val isSaved = savedWords.isNotEmpty() && word.lowercase() in savedWords
+                val lower = word.lowercase()
+                val isSaved = savedWords.isNotEmpty() && lower in savedWords
+                val isHinted = hintWords.isNotEmpty() && lower in hintWords
                 val boldCount = if (enabled) EnglishHelper.bionicBoldCount(word.length) else 0
-                val decoStyle = if (isSaved) {
-                    SpanStyle(
+                val decoStyle = when {
+                    isSaved -> SpanStyle(
                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                         color = savedUnderlineColor
                     )
-                } else null
+                    isHinted -> SpanStyle(
+                        color = hintHighlightColor,
+                        background = hintHighlightColor.copy(alpha = 0.12f)
+                    )
+                    else -> null
+                }
 
                 if (boldCount > 0) {
                     withStyle((decoStyle ?: SpanStyle()).copy(fontWeight = FontWeight.Bold)) {

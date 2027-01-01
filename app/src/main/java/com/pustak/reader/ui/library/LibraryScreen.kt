@@ -702,6 +702,28 @@ private fun BookGridCard(
                         )
                     }
                 }
+                if (book.difficulty.isNotBlank() && !isMissing) {
+                    val diffColor = when (book.difficulty) {
+                        "Hard" -> Color(0xFFB3261E)
+                        "Medium" -> Color(0xFF8C5A2B)
+                        else -> Color(0xFF2E6F5E)
+                    }
+                    Surface(
+                        color = diffColor.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = book.difficulty,
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
             Text(

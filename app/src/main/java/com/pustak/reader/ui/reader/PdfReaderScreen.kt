@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -150,10 +151,32 @@ fun PdfReaderScreen(
     var showReadAloudBar by remember { mutableStateOf(false) }
     var showRecapSheet by remember { mutableStateOf(false) }
     var offlineDictMap by remember { mutableStateOf<Map<String, DictionaryResult>>(emptyMap()) }
+    var onlineHindiMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val tts = rememberTtsController()
+    LaunchedEffect(settings.ttsRate) {
+        tts.updateRate(settings.ttsRate)
+    }
+    val pdfLock = remember { Any() }
 
     LaunchedEffect(Unit) {
         offlineDictMap = app.dictionaryRepository.getOfflineDictionaryMap()
+        onlineHindiMap = app.dictionaryRepository.getCachedHindiMap()
+    }
+
+    val enrichedDictMap = remember(offlineDictMap, onlineHindiMap) {
+        val merged = HashMap<String, DictionaryResult>(offlineDictMap.size + onlineHindiMap.size)
+        merged.putAll(offlineDictMap)
+        onlineHindiMap.forEach { (word, hindi) ->
+            if (!merged.containsKey(word)) {
+                merged[word] = DictionaryResult(
+                    word = word,
+                    definition = "Online Hindi translation",
+                    hindiMeaning = hindi,
+                    sourceLabel = "Online Hindi"
+                )
+            }
+        }
+        merged
     }
 
     // Hardware Volume Up/Down page turning
@@ -192,14 +215,19 @@ fun PdfReaderScreen(
             if (currentPageIndex >= pageCount) currentPageIndex = 0
         }
         onDispose {
-            runCatching { renderer?.close() }
-            runCatching { pfd?.close() }
+            synchronized(pdfLock) {
+                pdfRenderer = null
+                runCatching { renderer?.close() }
+                runCatching { pfd?.close() }
+            }
         }
     }
 
     // Render current page, save progress, and extract text-layer words via PdfBox
     LaunchedEffect(pdfRenderer, currentPageIndex) {
         val renderer = pdfRenderer ?: return@LaunchedEffect
+        val targetPage = currentPageIndex
+        tts.stop()
         isRendering = true
         scale = 1f
         offsetX = 0f
@@ -208,37 +236,42 @@ fun PdfReaderScreen(
         selectedWordRange = null
 
         val bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                renderer.openPage(currentPageIndex).use { page ->
-                    val targetWidth = 1400
-                    val ratio = targetWidth.toFloat() / page.width.coerceAtLeast(1)
-                    val targetHeight = (page.height * ratio).toInt().coerceAtLeast(1)
-                    val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(android.graphics.Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bmp
-                }
-            }.getOrNull()
+            synchronized(pdfLock) {
+                if (pdfRenderer !== renderer) return@withContext null
+                runCatching {
+                    renderer.openPage(targetPage).use { page ->
+                        val targetWidth = 1400
+                        val ratio = targetWidth.toFloat() / page.width.coerceAtLeast(1)
+                        val targetHeight = (page.height * ratio).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bmp
+                    }
+                }.getOrNull()
+            }
         }
-        renderedBitmap = bitmap
-        isRendering = false
+        if (currentPageIndex == targetPage) {
+            renderedBitmap = bitmap
+            isRendering = false
+        }
 
-        val pct = (((currentPageIndex + 1).toFloat() / pageCount.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+        val pct = (((targetPage + 1).toFloat() / pageCount.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
         app.database.bookDao().updateProgress(
             bookId = book.id,
-            unit = currentPageIndex,
+            unit = targetPage,
             scrollFraction = 0f,
             progressPercent = pct
         )
 
-        // Extract text layer asynchronously (non-blocking)
-        val cached = wordCache[currentPageIndex]
+        // Extract text layer asynchronously (non-blocking, guarded against fast page flips)
+        val cached = wordCache[targetPage]
         if (cached != null) {
-            currentPageWords = cached
+            if (currentPageIndex == targetPage) currentPageWords = cached
         } else {
-            val extracted = PdfTextExtractor.extractPageWords(File(book.filePath), currentPageIndex)
-            wordCache[currentPageIndex] = extracted
-            currentPageWords = extracted
+            val extracted = PdfTextExtractor.extractPageWords(File(book.filePath), targetPage)
+            wordCache[targetPage] = extracted
+            if (currentPageIndex == targetPage) currentPageWords = extracted
         }
     }
 
@@ -458,10 +491,6 @@ fun PdfReaderScreen(
         val pageSentences = remember(pagePlainText) {
             EnglishHelper.splitIntoSentences(pagePlainText)
         }
-        val pageRecap = remember(pagePlainText, offlineDictMap) {
-            ChapterRecapHelper.buildRecap(pagePlainText, offlineDictMap)
-        }
-
         // Left-Edge Vertical Brightness Swipe Strip
         LeftEdgeBrightnessStrip(modifier = Modifier.fillMaxSize())
 
@@ -472,8 +501,17 @@ fun PdfReaderScreen(
                     .fillMaxWidth()
                     .height(68.dp)
                     .align(Alignment.Center)
-                    .background(palette.accent.copy(alpha = if (palette.isDark) 0.14f else 0.11f))
-            )
+                    .background(palette.accent.copy(alpha = if (palette.isDark) 0.12f else 0.09f))
+            ) {
+                HorizontalDivider(
+                    color = palette.accent.copy(alpha = 0.28f),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+                HorizontalDivider(
+                    color = palette.accent.copy(alpha = 0.28f),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
 
         // Top Floating Reader Toolbar
@@ -601,7 +639,7 @@ fun PdfReaderScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = palette.surface.copy(alpha = 0.98f),
+                    color = palette.surface,
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -661,6 +699,27 @@ fun PdfReaderScreen(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = palette.divider.copy(alpha = 0.4f),
+                                    modifier = Modifier.clickable {
+                                        val nextRate = when {
+                                            tts.speechRate < 0.8f -> 0.9f
+                                            tts.speechRate < 1.0f -> 1.1f
+                                            else -> 0.7f
+                                        }
+                                        tts.updateRate(nextRate)
+                                        scope.launch { app.preferences.setTtsRate(nextRate) }
+                                    }
+                                ) {
+                                    Text(
+                                        text = "${"%.1f".format(tts.speechRate)}×",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.text,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         tts.stop()
@@ -682,8 +741,10 @@ fun PdfReaderScreen(
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it }
             ) {
+                var sliderPagePreview by remember(currentPageIndex) { mutableStateOf<Int?>(null) }
+                val displayedPageIndex = sliderPagePreview ?: currentPageIndex
                 Surface(
-                    color = palette.surface.copy(alpha = 0.96f),
+                    color = palette.surface,
                     shadowElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -703,8 +764,17 @@ fun PdfReaderScreen(
                         }
                         if (pageCount > 1) {
                             Slider(
-                                value = currentPageIndex.toFloat(),
-                                onValueChange = { currentPageIndex = it.toInt().coerceIn(0, pageCount - 1) },
+                                value = displayedPageIndex.toFloat(),
+                                onValueChange = {
+                                    sliderPagePreview = it.toInt().coerceIn(0, pageCount - 1)
+                                },
+                                onValueChangeFinished = {
+                                    val target = sliderPagePreview
+                                    sliderPagePreview = null
+                                    if (target != null && target != currentPageIndex) {
+                                        currentPageIndex = target
+                                    }
+                                },
                                 valueRange = 0f..(pageCount - 1).toFloat(),
                                 modifier = Modifier.weight(1f)
                             )
@@ -759,10 +829,10 @@ fun PdfReaderScreen(
     if (showKeywordsSheet) {
         val kwText = currentPageWords.joinToString(" ") { it.text }
         val levelName = settings.learnerLevel.name
-        var pdfOnlineKeywords by remember(currentPageIndex, levelName) {
+        var pdfOnlineKeywords by remember(currentPageIndex, levelName, enrichedDictMap) {
             mutableStateOf<List<DictionaryResult>>(
-                if (offlineDictMap.isEmpty()) emptyList()
-                else EnglishHelper.extractPreReadKeywords(kwText, offlineDictMap, 10)
+                if (enrichedDictMap.isEmpty()) emptyList()
+                else EnglishHelper.extractPreReadKeywords(kwText, enrichedDictMap, 10)
             )
         }
         LaunchedEffect(kwText, levelName) {
@@ -801,10 +871,13 @@ fun PdfReaderScreen(
     }
 
     if (showRecapSheet) {
-        val recapText = currentPageWords.joinToString(" ") { it.text }
+        val recapText = remember(currentPageWords) { currentPageWords.joinToString(" ") { it.text } }
+        val recapData = remember(recapText, enrichedDictMap) {
+            ChapterRecapHelper.buildRecap(recapText, enrichedDictMap)
+        }
         ChapterRecapSheet(
             chapterTitle = "Page ${currentPageIndex + 1}",
-            recap = ChapterRecapHelper.buildRecap(recapText, offlineDictMap),
+            recap = recapData,
             onDismiss = { showRecapSheet = false }
         )
     }

@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -63,12 +65,14 @@ import com.pustak.reader.data.dictionary.ExternalDictionaryLauncher
 import com.pustak.reader.data.learning.EnglishHelper
 import com.pustak.reader.data.learning.ReviewRating
 import com.pustak.reader.data.local.VocabEntryEntity
+import com.pustak.reader.data.prefs.CustomExternalDict
 import com.pustak.reader.ui.reader.rememberTtsController
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VocabularyScreen(
     entries: List<VocabEntryEntity>,
+    defaultExternalDict: CustomExternalDict? = null,
     onBack: () -> Unit,
     onUpdateEntry: (VocabEntryEntity) -> Unit = {},
     onDelete: (VocabEntryEntity) -> Unit
@@ -195,7 +199,12 @@ fun VocabularyScreen(
                             onPronounce = { tts.speakWord(entry.word, slow = false) },
                             onEditMySentence = { editingSentenceEntry = entry },
                             onExternalLookup = {
-                                ExternalDictionaryLauncher.openExternalDictionary(context, entry.word)
+                                val def = defaultExternalDict
+                                if (def != null) {
+                                    ExternalDictionaryLauncher.launchCustomDictionary(context, def, entry.word)
+                                } else {
+                                    ExternalDictionaryLauncher.openExternalDictionary(context, entry.word)
+                                }
                             },
                             onDelete = { onDelete(entry) }
                         )
@@ -407,6 +416,7 @@ private fun FlashcardsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -639,6 +649,7 @@ private fun McqQuizTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {

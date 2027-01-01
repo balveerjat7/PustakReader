@@ -17,6 +17,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -146,6 +148,10 @@ fun EpubReaderScreen(
     var webSelectionText by remember { mutableStateOf("") }
 
     val tts = rememberTtsController()
+    LaunchedEffect(settings.ttsRate) {
+        tts.updateRate(settings.ttsRate)
+    }
+
     val vocabEntries by app.database.vocabDao().observeAll().collectAsState(initial = emptyList())
     val savedWordsSet = remember(vocabEntries, settings.savedWordsUnderlineEnabled) {
         if (!settings.savedWordsUnderlineEnabled) emptySet()
@@ -161,6 +167,7 @@ fun EpubReaderScreen(
     val paragraphHindiCache = remember(book.id) {
         androidx.compose.runtime.mutableStateMapOf<String, String>()
     }
+    var paragraphHindiStatus by remember { mutableStateOf<String?>(null) }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -218,6 +225,7 @@ fun EpubReaderScreen(
         val chapter = meta.chapters.getOrNull(currentChapterIndex) ?: return@LaunchedEffect
         val targetIdx = currentChapterIndex
         tts.stop()
+        paragraphHindiStatus = null
         val blocks = withContext(Dispatchers.IO) {
             EpubParser.loadChapterBlocks(File(book.filePath), chapter.href)
         }
@@ -256,19 +264,23 @@ fun EpubReaderScreen(
         onlineHindiMap = app.dictionaryRepository.getCachedHindiMap()
     }
 
-    LaunchedEffect(chapterPlainText, learnerLevelName, settings.inlineHindiHintsEnabled) {
-        if (chapterPlainText.length < 40) return@LaunchedEffect
+    LaunchedEffect(loadedChapterIndex, currentChapterIndex, chapterPlainText, learnerLevelName, settings.inlineHindiHintsEnabled) {
+        if (loadedChapterIndex != currentChapterIndex || chapterPlainText.length < 40) return@LaunchedEffect
+        val targetIdx = currentChapterIndex
         val fetched = app.dictionaryRepository.extractAndFetchChapterHindiHints(
             chapterText = chapterPlainText,
             learnerLevelName = learnerLevelName,
             maxOnlineCalls = if (settings.inlineHindiHintsEnabled) 26 else 14
         )
-        onlineHindiMap = fetched
-        onlineKeywords = app.dictionaryRepository.buildOnlinePreReadKeywords(
+        val keywords = app.dictionaryRepository.buildOnlinePreReadKeywords(
             chapterText = chapterPlainText,
             learnerLevelName = learnerLevelName,
             limit = 10
         )
+        if (currentChapterIndex == targetIdx) {
+            onlineHindiMap = fetched
+            onlineKeywords = keywords
+        }
     }
 
     val enrichedDictMap = remember(offlineDictMap, onlineHindiMap) {
@@ -289,23 +301,55 @@ fun EpubReaderScreen(
     val chapterRecap = remember(chapterPlainText, enrichedDictMap) {
         ChapterRecapHelper.buildRecap(chapterPlainText, enrichedDictMap)
     }
-    val chapterKeywords = remember(onlineKeywords, chapterPlainText, offlineDictMap) {
+    val chapterKeywords = remember(onlineKeywords, chapterPlainText, enrichedDictMap) {
         if (onlineKeywords.isNotEmpty()) onlineKeywords
-        else if (offlineDictMap.isEmpty()) emptyList()
-        else EnglishHelper.extractPreReadKeywords(chapterPlainText, offlineDictMap, limit = 10)
+        else if (enrichedDictMap.isEmpty()) emptyList()
+        else EnglishHelper.extractPreReadKeywords(chapterPlainText, enrichedDictMap, limit = 10)
     }
     val chapterSentences = remember(chapterPlainText) {
         EnglishHelper.splitIntoSentences(chapterPlainText)
     }
-    val hindiHintsJson = remember(onlineHindiMap, learnerLevelName) {
-        val obj = JSONObject()
+    val filteredHintsMap = remember(onlineHindiMap, learnerLevelName) {
+        val map = LinkedHashMap<String, String>()
         onlineHindiMap.forEach { (key, hindi) ->
             if (hindi.isNotBlank() && EnglishHelper.shouldShowHintForLevel(key, learnerLevelName)) {
                 val shortHindi = hindi.substringBefore('/').substringBefore(',').trim()
-                if (shortHindi.isNotBlank()) obj.put(key.lowercase(), shortHindi)
+                if (shortHindi.isNotBlank()) map[key.lowercase()] = shortHindi
             }
         }
+        map
+    }
+    val hindiHintsJson = remember(filteredHintsMap) {
+        val obj = JSONObject()
+        filteredHintsMap.forEach { (k, v) -> obj.put(k, v) }
         obj.toString()
+    }
+    // Classic Native mode: assign each hinted word to its first block occurrence so drag-to-select offsets stay exact
+    val chapterInlineHintsByBlock = remember(chapterBlocks, filteredHintsMap, settings.inlineHindiHintsEnabled) {
+        if (!settings.inlineHindiHintsEnabled || filteredHintsMap.isEmpty()) {
+            emptyMap()
+        } else {
+            val seen = mutableSetOf<String>()
+            val wordRegex = Regex("[A-Za-z]+")
+            val byBlock = HashMap<Int, List<Pair<String, String>>>()
+            chapterBlocks.forEach { blk ->
+                if (blk.type == BlockType.PARAGRAPH || blk.type == BlockType.QUOTE || blk.type == BlockType.LIST_ITEM) {
+                    val found = mutableListOf<Pair<String, String>>()
+                    wordRegex.findAll(blk.text).forEach { m ->
+                        val raw = m.value
+                        val lower = raw.lowercase()
+                        val hi = filteredHintsMap[lower]
+                        if (hi != null && seen.add(lower)) {
+                            found.add(raw to hi)
+                        }
+                    }
+                    if (found.isNotEmpty()) {
+                        byBlock[blk.index] = found
+                    }
+                }
+            }
+            byBlock
+        }
     }
 
     val currentChapterTitle = metadata?.chapters?.getOrNull(currentChapterIndex)?.title ?: book.title
@@ -337,12 +381,19 @@ fun EpubReaderScreen(
         }
     }
 
-    val paragraphHindiJson = remember(settings.paragraphHindiEnabled, paragraphHindiCache.size, loadedChapterIndex, currentChapterIndex) {
+    val translatableBlocks = remember(chapterBlocks) {
+        chapterBlocks.filter {
+            (it.type == BlockType.PARAGRAPH || it.type == BlockType.QUOTE || it.type == BlockType.LIST_ITEM) &&
+                EnglishHelper.paragraphKey(it.text).length >= 8
+        }
+    }
+
+    val paragraphHindiJson = remember(settings.paragraphHindiEnabled, paragraphHindiCache.size, loadedChapterIndex, currentChapterIndex, translatableBlocks) {
         if (!settings.paragraphHindiEnabled || loadedChapterIndex != currentChapterIndex || paragraphHindiCache.isEmpty()) "{}"
         else {
             val obj = JSONObject()
-            chapterBlocks.filter { it.type == BlockType.PARAGRAPH && it.text.length >= 12 }.forEach { blk ->
-                val key = blk.text.lowercase().replace(Regex("\\s+"), " ").trim().take(60)
+            translatableBlocks.forEach { blk ->
+                val key = EnglishHelper.paragraphKey(blk.text)
                 val hi = paragraphHindiCache[key]
                 if (!hi.isNullOrBlank()) obj.put(key, hi)
             }
@@ -350,26 +401,49 @@ fun EpubReaderScreen(
         }
     }
 
+    // Rich HTML WebView batch paragraph translator (Classic Native translates lazily per visible block to avoid duplicate calls)
     LaunchedEffect(loadedChapterIndex, currentChapterIndex, settings.paragraphHindiEnabled, settings.useWebViewEpubRenderer) {
-        if (!settings.paragraphHindiEnabled) return@LaunchedEffect
+        if (!settings.paragraphHindiEnabled) {
+            paragraphHindiStatus = null
+            return@LaunchedEffect
+        }
+        if (!settings.useWebViewEpubRenderer) return@LaunchedEffect
         if (loadedChapterIndex != currentChapterIndex) return@LaunchedEffect
         val targetChapter = currentChapterIndex
-        val targets = chapterBlocks.filter { it.type == BlockType.PARAGRAPH && it.text.length >= 12 }.take(18)
-        for (blk in targets) {
+        val targets = translatableBlocks.take(24)
+        val missing = targets.filter { !paragraphHindiCache.containsKey(EnglishHelper.paragraphKey(it.text)) }
+        if (missing.isEmpty()) {
+            paragraphHindiStatus = null
+            return@LaunchedEffect
+        }
+        paragraphHindiStatus = "Translating paragraphs to Hindi…"
+        var okCount = 0
+        var lastError: String? = null
+        for (blk in missing) {
             if (currentChapterIndex != targetChapter) return@LaunchedEffect
-            val key = blk.text.lowercase().replace(Regex("\\s+"), " ").trim().take(60)
+            val key = EnglishHelper.paragraphKey(blk.text)
             if (!paragraphHindiCache.containsKey(key)) {
                 val res = app.dictionaryRepository.translateInline(
-                    text = blk.text.take(450),
+                    text = blk.text,
                     targetLangCode = "hi",
                     targetLangName = "Hindi"
                 )
                 if (currentChapterIndex == targetChapter) {
-                    res.getOrNull()?.takeIf { it.isNotBlank() }?.let {
-                        paragraphHindiCache[key] = it
+                    res.onSuccess { translated ->
+                        if (translated.isNotBlank()) {
+                            paragraphHindiCache[key] = translated
+                            okCount++
+                        }
+                    }.onFailure { err ->
+                        lastError = err.message
                     }
                 }
             }
+        }
+        if (currentChapterIndex == targetChapter) {
+            paragraphHindiStatus = if (okCount == 0 && targets.none { paragraphHindiCache.containsKey(EnglishHelper.paragraphKey(it.text)) }) {
+                lastError ?: "Hindi translation unavailable (check internet / rate limit)."
+            } else null
         }
     }
 
@@ -524,42 +598,101 @@ fun EpubReaderScreen(
                         )
                         BlockType.QUOTE -> {
                             val accentColor = palette.accent
-                            WordSelectableText(
-                                text = block.text,
-                                color = palette.mutedText,
-                                selectionColor = selectionTint,
-                                fontFamily = fontFamily,
-                                fontStyle = FontStyle.Italic,
-                                fontSize = settings.fontSizeSp.sp,
-                                lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
-                                bionicEnabled = settings.bionicReadingEnabled,
-                                modifier = baseModifier
-                                    .drawBehind {
-                                        drawLine(
-                                            color = accentColor,
-                                            start = Offset(0f, 0f),
-                                            end = Offset(0f, size.height),
-                                            strokeWidth = 6f
-                                        )
-                                    }
-                                    .padding(start = 14.dp, top = 2.dp, bottom = 2.dp),
-                                onTap = onParagraphTap,
-                                onSelectionComplete = onSelectionComplete
-                            )
+                            val blockHints = chapterInlineHintsByBlock[block.index].orEmpty()
+                            val blockHintWords = remember(blockHints) { blockHints.map { it.first.lowercase() }.toSet() }
+                            Column(modifier = baseModifier) {
+                                WordSelectableText(
+                                    text = block.text,
+                                    color = palette.mutedText,
+                                    selectionColor = selectionTint,
+                                    fontFamily = fontFamily,
+                                    fontStyle = FontStyle.Italic,
+                                    fontSize = settings.fontSizeSp.sp,
+                                    lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
+                                    bionicEnabled = settings.bionicReadingEnabled,
+                                    savedWords = savedWordsSet,
+                                    savedUnderlineColor = palette.accent,
+                                    hintWords = blockHintWords,
+                                    hintHighlightColor = palette.accent,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .drawBehind {
+                                            drawLine(
+                                                color = accentColor,
+                                                start = Offset(0f, 0f),
+                                                end = Offset(0f, size.height),
+                                                strokeWidth = 6f
+                                            )
+                                        }
+                                        .padding(start = 14.dp, top = 2.dp, bottom = 2.dp),
+                                    onTap = onParagraphTap,
+                                    onSelectionComplete = onSelectionComplete
+                                )
+                                if (settings.inlineHindiHintsEnabled && blockHints.isNotEmpty()) {
+                                    InlineHindiHintsRow(
+                                        hints = blockHints,
+                                        tapToReveal = settings.tapToRevealHindiHints,
+                                        accentColor = palette.accent,
+                                        mutedColor = palette.mutedText
+                                    )
+                                }
+                                if (settings.paragraphHindiEnabled && EnglishHelper.paragraphKey(block.text).length >= 8) {
+                                    ParagraphHindiBlock(
+                                        blockText = block.text,
+                                        fontSizeSp = settings.fontSizeSp,
+                                        accentColor = palette.accent,
+                                        mutedColor = palette.mutedText,
+                                        dictionaryRepository = app.dictionaryRepository,
+                                        cache = paragraphHindiCache,
+                                        onStatusError = { msg -> paragraphHindiStatus = msg }
+                                    )
+                                }
+                            }
                         }
-                        BlockType.LIST_ITEM -> WordSelectableText(
-                            text = "•  ${block.text}",
-                            color = palette.text,
-                            selectionColor = selectionTint,
-                            fontFamily = fontFamily,
-                            fontSize = settings.fontSizeSp.sp,
-                            lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
-                            bionicEnabled = settings.bionicReadingEnabled,
-                            modifier = baseModifier.padding(start = 8.dp),
-                            onTap = onParagraphTap,
-                            onSelectionComplete = onSelectionComplete
-                        )
+                        BlockType.LIST_ITEM -> {
+                            val blockHints = chapterInlineHintsByBlock[block.index].orEmpty()
+                            val blockHintWords = remember(blockHints) { blockHints.map { it.first.lowercase() }.toSet() }
+                            Column(modifier = baseModifier.padding(start = 8.dp)) {
+                                WordSelectableText(
+                                    text = "•  ${block.text}",
+                                    color = palette.text,
+                                    selectionColor = selectionTint,
+                                    fontFamily = fontFamily,
+                                    fontSize = settings.fontSizeSp.sp,
+                                    lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
+                                    bionicEnabled = settings.bionicReadingEnabled,
+                                    savedWords = savedWordsSet,
+                                    savedUnderlineColor = palette.accent,
+                                    hintWords = blockHintWords,
+                                    hintHighlightColor = palette.accent,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onTap = onParagraphTap,
+                                    onSelectionComplete = onSelectionComplete
+                                )
+                                if (settings.inlineHindiHintsEnabled && blockHints.isNotEmpty()) {
+                                    InlineHindiHintsRow(
+                                        hints = blockHints,
+                                        tapToReveal = settings.tapToRevealHindiHints,
+                                        accentColor = palette.accent,
+                                        mutedColor = palette.mutedText
+                                    )
+                                }
+                                if (settings.paragraphHindiEnabled && EnglishHelper.paragraphKey(block.text).length >= 8) {
+                                    ParagraphHindiBlock(
+                                        blockText = block.text,
+                                        fontSizeSp = settings.fontSizeSp,
+                                        accentColor = palette.accent,
+                                        mutedColor = palette.mutedText,
+                                        dictionaryRepository = app.dictionaryRepository,
+                                        cache = paragraphHindiCache,
+                                        onStatusError = { msg -> paragraphHindiStatus = msg }
+                                    )
+                                }
+                            }
+                        }
                         BlockType.PARAGRAPH -> Column(modifier = baseModifier) {
+                            val blockHints = chapterInlineHintsByBlock[block.index].orEmpty()
+                            val blockHintWords = remember(blockHints) { blockHints.map { it.first.lowercase() }.toSet() }
                             WordSelectableText(
                                 text = block.text,
                                 color = palette.text,
@@ -570,34 +703,29 @@ fun EpubReaderScreen(
                                 bionicEnabled = settings.bionicReadingEnabled,
                                 savedWords = savedWordsSet,
                                 savedUnderlineColor = palette.accent,
+                                hintWords = blockHintWords,
+                                hintHighlightColor = palette.accent,
                                 onTap = onParagraphTap,
                                 onSelectionComplete = onSelectionComplete
                             )
-                            if (settings.paragraphHindiEnabled && block.text.length >= 12) {
-                                val pKey = remember(block.text) {
-                                    block.text.lowercase().replace(Regex("\\s+"), " ").trim().take(60)
-                                }
-                                LaunchedEffect(pKey, settings.paragraphHindiEnabled) {
-                                    if (!paragraphHindiCache.containsKey(pKey)) {
-                                        val res = app.dictionaryRepository.translateInline(
-                                            text = block.text.take(450),
-                                            targetLangCode = "hi",
-                                            targetLangName = "Hindi"
-                                        )
-                                        res.getOrNull()?.takeIf { it.isNotBlank() }?.let {
-                                            paragraphHindiCache[pKey] = it
-                                        }
-                                    }
-                                }
-                                paragraphHindiCache[pKey]?.let { hindiLine ->
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = hindiLine,
-                                        color = palette.mutedText,
-                                        fontSize = (settings.fontSizeSp - 3f).coerceAtLeast(11f).sp,
-                                        lineHeight = ((settings.fontSizeSp - 3f).coerceAtLeast(11f) * 1.45f).sp
-                                    )
-                                }
+                            if (settings.inlineHindiHintsEnabled && blockHints.isNotEmpty()) {
+                                InlineHindiHintsRow(
+                                    hints = blockHints,
+                                    tapToReveal = settings.tapToRevealHindiHints,
+                                    accentColor = palette.accent,
+                                    mutedColor = palette.mutedText
+                                )
+                            }
+                            if (settings.paragraphHindiEnabled && EnglishHelper.paragraphKey(block.text).length >= 8) {
+                                ParagraphHindiBlock(
+                                    blockText = block.text,
+                                    fontSizeSp = settings.fontSizeSp,
+                                    accentColor = palette.accent,
+                                    mutedColor = palette.mutedText,
+                                    dictionaryRepository = app.dictionaryRepository,
+                                    cache = paragraphHindiCache,
+                                    onStatusError = { msg -> paragraphHindiStatus = msg }
+                                )
                             }
                             if (highlight != null && highlight.note.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
@@ -823,6 +951,27 @@ fun EpubReaderScreen(
                 }
             }
 
+            // Compact status pill when translating paragraphs or if translation failed/rate-limited
+            paragraphHindiStatus?.let { statusMsg ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.surface,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clickable { paragraphHindiStatus = null }
+                ) {
+                    Text(
+                        text = statusMsg,
+                        color = palette.mutedText,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             // Read Aloud & Shadowing Mini-Bar
             AnimatedVisibility(
                 visible = showReadAloudBar,
@@ -831,7 +980,7 @@ fun EpubReaderScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = palette.surface.copy(alpha = 0.98f),
+                    color = palette.surface,
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -932,6 +1081,8 @@ fun EpubReaderScreen(
                 enter = fadeIn() + slideInVertically { it },
                 exit = fadeOut() + slideOutVertically { it }
             ) {
+                var sliderChapterPreview by remember(currentChapterIndex) { mutableStateOf<Int?>(null) }
+                val displayedChapterIndex = sliderChapterPreview ?: currentChapterIndex
                 Surface(
                     color = palette.surface,
                     shadowElevation = 4.dp,
@@ -943,14 +1094,14 @@ fun EpubReaderScreen(
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        val pct = (((currentChapterIndex + 1).toFloat() / totalChapters.coerceAtLeast(1)) * 100f).toInt()
+                        val pct = (((displayedChapterIndex + 1).toFloat() / totalChapters.coerceAtLeast(1)) * 100f).toInt()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Chapter ${currentChapterIndex + 1} / $totalChapters • $chapterDifficulty",
+                                text = "Chapter ${displayedChapterIndex + 1} / $totalChapters • $chapterDifficulty",
                                 color = palette.mutedText,
                                 fontSize = 12.sp
                             )
@@ -980,8 +1131,17 @@ fun EpubReaderScreen(
                         }
                         if (totalChapters > 1) {
                             Slider(
-                                value = currentChapterIndex.toFloat(),
-                                onValueChange = { currentChapterIndex = it.toInt().coerceIn(0, totalChapters - 1) },
+                                value = displayedChapterIndex.toFloat(),
+                                onValueChange = {
+                                    sliderChapterPreview = it.toInt().coerceIn(0, totalChapters - 1)
+                                },
+                                onValueChangeFinished = {
+                                    val target = sliderChapterPreview
+                                    sliderChapterPreview = null
+                                    if (target != null && target != currentChapterIndex) {
+                                        currentChapterIndex = target
+                                    }
+                                },
                                 valueRange = 0f..(totalChapters - 1).toFloat()
                             )
                         }
@@ -1168,6 +1328,118 @@ fun EpubReaderScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InlineHindiHintsRow(
+    hints: List<Pair<String, String>>,
+    tapToReveal: Boolean,
+    accentColor: Color,
+    mutedColor: Color
+) {
+    var revealedKeys by remember(hints, tapToReveal) { mutableStateOf(emptySet<String>()) }
+    Spacer(Modifier.height(6.dp))
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        hints.forEach { (word, hindi) ->
+            val key = word.lowercase()
+            val isRevealed = !tapToReveal || key in revealedKeys
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isRevealed) accentColor.copy(alpha = 0.14f) else mutedColor.copy(alpha = 0.16f),
+                modifier = Modifier.clickable(enabled = tapToReveal) {
+                    revealedKeys = if (key in revealedKeys) revealedKeys - key else revealedKeys + key
+                }
+            ) {
+                Text(
+                    text = if (isRevealed) "$word: $hindi" else "$word • tap",
+                    color = if (isRevealed) accentColor else mutedColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParagraphHindiBlock(
+    blockText: String,
+    fontSizeSp: Float,
+    accentColor: Color,
+    mutedColor: Color,
+    dictionaryRepository: com.pustak.reader.data.dictionary.DictionaryRepository,
+    cache: MutableMap<String, String>,
+    onStatusError: (String) -> Unit
+) {
+    val pKey = remember(blockText) { EnglishHelper.paragraphKey(blockText) }
+    var isTranslating by remember(pKey) { mutableStateOf(false) }
+    var failed by remember(pKey) { mutableStateOf(false) }
+
+    LaunchedEffect(pKey) {
+        if (!cache.containsKey(pKey)) {
+            isTranslating = true
+            failed = false
+            val res = dictionaryRepository.translateInline(
+                text = blockText,
+                targetLangCode = "hi",
+                targetLangName = "Hindi"
+            )
+            isTranslating = false
+            res.onSuccess { translated ->
+                if (translated.isNotBlank()) {
+                    cache[pKey] = translated
+                } else {
+                    failed = true
+                }
+            }.onFailure { err ->
+                failed = true
+                onStatusError(err.message ?: "Hindi translation unavailable (check internet / rate limit).")
+            }
+        }
+    }
+
+    val hindiLine = cache[pKey]
+    if (!hindiLine.isNullOrBlank()) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = hindiLine,
+            color = mutedColor,
+            fontSize = (fontSizeSp - 2.5f).coerceAtLeast(11.5f).sp,
+            lineHeight = ((fontSizeSp - 2.5f).coerceAtLeast(11.5f) * 1.48f).sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawLine(
+                        color = accentColor,
+                        start = Offset(0f, 0f),
+                        end = Offset(0f, size.height),
+                        strokeWidth = 5f
+                    )
+                }
+                .padding(start = 10.dp, top = 2.dp, bottom = 2.dp)
+        )
+    } else if (isTranslating) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Translating…",
+            color = mutedColor.copy(alpha = 0.65f),
+            fontSize = 11.sp,
+            fontStyle = FontStyle.Italic
+        )
+    } else if (failed) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Hindi translation unavailable",
+            color = mutedColor.copy(alpha = 0.65f),
+            fontSize = 11.sp,
+            fontStyle = FontStyle.Italic
+        )
+    }
+}
+
 @Composable
 private fun WordSelectableText(
     text: String,
@@ -1182,6 +1454,8 @@ private fun WordSelectableText(
     bionicEnabled: Boolean = false,
     savedWords: Set<String> = emptySet(),
     savedUnderlineColor: Color = Color(0xFF8C5A2B),
+    hintWords: Set<String> = emptySet(),
+    hintHighlightColor: Color = Color(0xFF2E6F5E),
     onTap: () -> Unit,
     onSelectionComplete: (String) -> Unit
 ) {
@@ -1190,12 +1464,14 @@ private fun WordSelectableText(
     var anchorRange by remember(text) { mutableStateOf<IntRange?>(null) }
     var selectedRange by remember(text) { mutableStateOf<IntRange?>(null) }
 
-    val annotated = remember(text, selectedRange, selectionColor, bionicEnabled, savedWords, savedUnderlineColor) {
+    val annotated = remember(text, selectedRange, selectionColor, bionicEnabled, savedWords, savedUnderlineColor, hintWords, hintHighlightColor) {
         val base = formatBionicText(
             text = text,
             enabled = bionicEnabled,
             savedWords = savedWords,
-            savedUnderlineColor = savedUnderlineColor
+            savedUnderlineColor = savedUnderlineColor,
+            hintWords = hintWords,
+            hintHighlightColor = hintHighlightColor
         )
         val range = selectedRange
         if (range == null || text.isEmpty()) {

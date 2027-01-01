@@ -34,15 +34,9 @@ object GutenbergRepository {
                 "${API_BASE}?languages=en&mime_type=application/epub+zip&search=$encoded"
             }
 
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 12_000
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "PustakReader-Android/1.4")
+            val body = openFollowingRedirects(urlStr, accept = "application/json", connectMs = 10_000, readMs = 12_000) { conn ->
+                conn.useBodyOrThrow()
             }
-
-            val body = conn.useBodyOrThrow()
             val json = JSONObject(body)
             val results = json.optJSONArray("results") ?: return@runCatching emptyList()
 
@@ -80,18 +74,13 @@ object GutenbergRepository {
                 val outDir = File(context.cacheDir, "classics").apply { mkdirs() }
                 val dest = File(outDir, "gutenberg_${book.id}_$safeTitle.epub")
 
-                val conn = (URL(book.epubUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 15_000
-                    readTimeout = 25_000
-                    setRequestProperty("User-Agent", "PustakReader-Android/1.4")
-                }
-
-                if (conn.responseCode !in 200..299) {
-                    throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
-                }
-                conn.inputStream.use { input ->
-                    dest.outputStream().use { output -> input.copyTo(output) }
+                openFollowingRedirects(book.epubUrl, accept = "*/*", connectMs = 15_000, readMs = 25_000) { conn ->
+                    if (conn.responseCode !in 200..299) {
+                        throw IllegalStateException("Download failed (HTTP ${conn.responseCode})")
+                    }
+                    conn.inputStream.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
                 }
                 if (dest.length() < 1024L) {
                     dest.delete()
@@ -100,6 +89,40 @@ object GutenbergRepository {
                 dest
             }
         }
+
+    private fun <T> openFollowingRedirects(
+        startUrl: String,
+        accept: String,
+        connectMs: Int,
+        readMs: Int,
+        block: (HttpURLConnection) -> T
+    ): T {
+        var currentUrl = startUrl
+        repeat(6) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = connectMs
+                readTimeout = readMs
+                setRequestProperty("Accept", accept)
+                setRequestProperty("User-Agent", "PustakReader-Android/1.7")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) throw IllegalStateException("Redirect missing location header")
+                currentUrl = URL(URL(currentUrl), location).toString()
+            } else {
+                return try {
+                    block(conn)
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }
+        throw IllegalStateException("Too many redirects while downloading book")
+    }
 
     private fun HttpURLConnection.useBodyOrThrow(): String {
         val code = responseCode

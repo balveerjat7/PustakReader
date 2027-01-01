@@ -99,7 +99,8 @@ class BookImporter(
 
         fun walk(dir: DocumentFile, depth: Int) {
             if (depth > 5 || found.size >= 300) return
-            dir.listFiles().forEach { doc ->
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            children.forEach { doc ->
                 if (doc.isDirectory) {
                     walk(doc, depth + 1)
                 } else if (doc.isFile) {
@@ -132,11 +133,16 @@ class BookImporter(
      * Imports a single EPUB/PDF URI with SHA-256 duplicate detection.
      */
     suspend fun importFromUri(uri: Uri, allowDuplicate: Boolean = false): ImportOutcome = withContext(Dispatchers.IO) {
-        val displayName = queryDisplayName(uri) ?: "imported_book_${System.currentTimeMillis()}"
+        val displayName = queryDisplayName(uri)
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+            ?: "imported_book_${System.currentTimeMillis()}"
+        var destFile: File? = null
         try {
-            val mimeType = context.contentResolver.getType(uri).orEmpty().lowercase()
-            val isPdf = mimeType.contains("pdf") || displayName.lowercase().endsWith(".pdf")
-            val isEpub = mimeType.contains("epub") || displayName.lowercase().endsWith(".epub")
+            val mimeType = runCatching { context.contentResolver.getType(uri).orEmpty().lowercase() }.getOrDefault("")
+            val lowerName = displayName.lowercase()
+            val lowerPath = uri.lastPathSegment.orEmpty().lowercase()
+            val isPdf = mimeType.contains("pdf") || lowerName.endsWith(".pdf") || lowerPath.endsWith(".pdf")
+            val isEpub = mimeType.contains("epub") || lowerName.endsWith(".epub") || lowerPath.endsWith(".epub")
 
             if (!isPdf && !isEpub) {
                 return@withContext ImportOutcome.Failed(displayName, "Only EPUB (.epub) and PDF (.pdf) files are supported.")
@@ -147,27 +153,33 @@ class BookImporter(
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 .take(48)
                 .ifBlank { "book" }
-            val destFile = File(booksDir, "${safeBase}_${System.currentTimeMillis()}.$ext")
+            val outFile = File(booksDir, "${safeBase}_${System.currentTimeMillis()}.$ext")
+            destFile = outFile
 
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(destFile).use { output -> input.copyTo(output) }
+            val inputStream = if (uri.scheme == "file" && uri.path != null) {
+                FileInputStream(File(uri.path!!))
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            inputStream?.use { input ->
+                FileOutputStream(outFile).use { output -> input.copyTo(output) }
             } ?: return@withContext ImportOutcome.Failed(displayName, "Could not open the selected file.")
 
-            val hash = computeSha256(destFile)
+            val hash = computeSha256(outFile)
             if (!allowDuplicate && hash.isNotBlank()) {
                 val existingByHash = bookDao.findByHash(hash)
                 if (existingByHash != null && File(existingByHash.filePath).exists()) {
-                    destFile.delete()
+                    outFile.delete()
                     return@withContext ImportOutcome.Duplicate(existingByHash, displayName)
                 }
             }
 
             val entity = if (isEpub) {
-                val meta = EpubParser.parseMetadata(destFile, coversDir)
+                val meta = EpubParser.parseMetadata(outFile, coversDir)
                 if (!allowDuplicate) {
-                    val existing = bookDao.findBySizeAndTitle(destFile.length(), meta.title)
+                    val existing = bookDao.findBySizeAndTitle(outFile.length(), meta.title)
                     if (existing != null && File(existing.filePath).exists()) {
-                        destFile.delete()
+                        outFile.delete()
                         return@withContext ImportOutcome.Duplicate(existing, displayName)
                     }
                 }
@@ -175,30 +187,30 @@ class BookImporter(
                     title = meta.title,
                     author = meta.author,
                     format = BookFormat.EPUB.name,
-                    filePath = destFile.absolutePath,
+                    filePath = outFile.absolutePath,
                     coverPath = meta.coverPath,
                     totalUnits = meta.chapters.size.coerceAtLeast(1),
-                    fileSizeBytes = destFile.length(),
+                    fileSizeBytes = outFile.length(),
                     fileHash = hash
                 )
             } else {
                 val cleanTitle = displayName.substringBeforeLast('.').replace('_', ' ').ifBlank { "PDF Document" }
                 if (!allowDuplicate) {
-                    val existing = bookDao.findBySizeAndTitle(destFile.length(), cleanTitle)
+                    val existing = bookDao.findBySizeAndTitle(outFile.length(), cleanTitle)
                     if (existing != null && File(existing.filePath).exists()) {
-                        destFile.delete()
+                        outFile.delete()
                         return@withContext ImportOutcome.Duplicate(existing, displayName)
                     }
                 }
-                val (pageCount, coverPath) = renderPdfCoverAndCount(destFile)
+                val (pageCount, coverPath) = renderPdfCoverAndCount(outFile)
                 BookEntity(
                     title = cleanTitle,
                     author = "PDF Document",
                     format = BookFormat.PDF.name,
-                    filePath = destFile.absolutePath,
+                    filePath = outFile.absolutePath,
                     coverPath = coverPath,
                     totalUnits = pageCount.coerceAtLeast(1),
-                    fileSizeBytes = destFile.length(),
+                    fileSizeBytes = outFile.length(),
                     fileHash = hash
                 )
             }
@@ -206,6 +218,7 @@ class BookImporter(
             val id = bookDao.insertBook(entity)
             ImportOutcome.Added(entity.copy(id = id))
         } catch (e: Exception) {
+            runCatching { destFile?.delete() }
             ImportOutcome.Failed(displayName, e.message ?: "Import failed")
         }
     }
@@ -317,6 +330,9 @@ class BookImporter(
     }
 
     private fun queryDisplayName(uri: Uri): String? {
+        if (uri.scheme == "file") {
+            return uri.lastPathSegment?.takeIf { it.isNotBlank() }
+        }
         return runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor ->

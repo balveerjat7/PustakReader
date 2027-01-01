@@ -468,7 +468,9 @@ fun TocSheet(
             )
             Spacer(Modifier.height(12.dp))
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items(chapters, key = { it.index }) { ch ->
@@ -697,6 +699,8 @@ fun WordActionSheet(
         dictionaryRepository.cleanQuery(initialWord)
     }
 
+    val tts = rememberTtsController()
+
     val words = remember(initialText, cleanedInitialWord) {
         val parsed = initialText.split(Regex("\\s+"))
             .map { dictionaryRepository.cleanQuery(it) }
@@ -741,15 +745,14 @@ fun WordActionSheet(
     var selectedColorHex by remember { mutableStateOf(HighlightColors.options.first().first) }
     var noteText by remember { mutableStateOf("") }
 
-    val externalApps = remember { ExternalDictionaryLauncher.getInstalledDictionaryApps(context) }
-
-    // Auto-run offline lookup whenever lookupWord changes
+    // Auto-run offline lookup whenever lookupWord changes (brief debounce for typing)
     LaunchedEffect(lookupWord) {
         if (lookupWord.isBlank()) {
             dictResult = null
             dictStatus = null
             return@LaunchedEffect
         }
+        kotlinx.coroutines.delay(120)
         val offline = dictionaryRepository.lookupOffline(lookupWord)
         dictResult = offline
         dictStatus = if (offline == null) {
@@ -783,6 +786,7 @@ fun WordActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 28.dp)
         ) {
@@ -855,7 +859,6 @@ fun WordActionSheet(
             when (selectedTab) {
                 // TAB 0: DICTIONARY + PRONUNCIATION + VERB FORMS + IDIOMS + ROOTS + EXTERNAL DICT
                 0 -> {
-                    val tts = rememberTtsController()
                     val idiomMatch = remember(lookupWord, initialText) {
                         EnglishHelper.detectIdiom(lookupWord) ?: EnglishHelper.detectIdiom(initialText)
                     }
@@ -1076,9 +1079,15 @@ fun WordActionSheet(
                     ) {
                         OutlinedButton(
                             onClick = {
+                                val query = lookupWord.trim()
+                                if (query.isBlank()) {
+                                    dictStatus = "Enter a word to look up."
+                                    return@OutlinedButton
+                                }
                                 scope.launch {
                                     isLoadingDict = true
-                                    val result = dictionaryRepository.lookupOnline(lookupWord)
+                                    dictStatus = null
+                                    val result = dictionaryRepository.lookupOnline(query)
                                     isLoadingDict = false
                                     result.onSuccess {
                                         dictResult = it
