@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,9 @@ import com.pustak.reader.data.book.EpubChapterRef
 import com.pustak.reader.data.prefs.ReaderFontFamily
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.ui.theme.toPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.zip.ZipFile
@@ -100,6 +104,8 @@ fun EpubWebView(
     chapterHref: String,
     chapters: List<EpubChapterRef>,
     settings: ReaderSettings,
+    initialScrollFraction: Float = 0f,
+    onScrollProgressChanged: (Float) -> Unit = {},
     onTap: () -> Unit,
     onSelectionChanged: (String) -> Unit,
     onNavigateChapter: (Int) -> Unit,
@@ -107,6 +113,7 @@ fun EpubWebView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val palette = settings.themeMode.toPalette()
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -118,6 +125,7 @@ fun EpubWebView(
     var zoomImage by remember { mutableStateOf<ZoomImageData?>(null) }
     var pendingFragment by remember { mutableStateOf<String?>(null) }
     var pendingRestoreScrollY by remember { mutableIntStateOf(-1) }
+    var pendingInitialFraction by remember { mutableFloatStateOf(initialScrollFraction.coerceIn(0f, 1f)) }
     var jumpBackPoint by remember { mutableStateOf<LinkBackPoint?>(null) }
 
     val currentChapterIndex = remember(chapterHref, chapters) {
@@ -129,6 +137,15 @@ fun EpubWebView(
 
     DisposableEffect(zipFile) {
         onDispose {
+            runCatching {
+                webViewRef?.apply {
+                    stopLoading()
+                    clearHistory()
+                    removeAllViews()
+                    destroy()
+                }
+                webViewRef = null
+            }
             runCatching { zipFile?.close() }
         }
     }
@@ -215,6 +232,11 @@ fun EpubWebView(
                             }
 
                             @JavascriptInterface
+                            fun onScrollProgress(fraction: Float) {
+                                post { onScrollProgressChanged(fraction.coerceIn(0f, 1f)) }
+                            }
+
+                            @JavascriptInterface
                             fun onFootnote(label: String, text: String) {
                                 post {
                                     val cleanText = text.trim()
@@ -229,17 +251,20 @@ fun EpubWebView(
 
                             @JavascriptInterface
                             fun onImageClick(srcUrl: String, altText: String) {
-                                post {
-                                    val zip = zipFile ?: return@post
-                                    val parsedPath = Uri.decode(
-                                        Uri.parse(srcUrl).path?.removePrefix("/").orEmpty()
-                                    )
-                                    val entry = findEntry(zip, parsedPath) ?: return@post
-                                    val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }.getOrNull()
-                                        ?: return@post
-                                    val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
-                                        ?: return@post
-                                    zoomImage = ZoomImageData(bmp, altText.trim())
+                                val zip = zipFile ?: return
+                                scope.launch {
+                                    val bmp = withContext(Dispatchers.IO) {
+                                        val parsedPath = Uri.decode(
+                                            Uri.parse(srcUrl).path?.removePrefix("/").orEmpty()
+                                        )
+                                        val entry = findEntry(zip, parsedPath) ?: return@withContext null
+                                        val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }
+                                            .getOrNull() ?: return@withContext null
+                                        decodeSampledBitmap(bytes, maxDimension = 1800)
+                                    }
+                                    if (bmp != null) {
+                                        zoomImage = ZoomImageData(bmp, altText.trim())
+                                    }
                                 }
                             }
                         },
@@ -345,7 +370,7 @@ fun EpubWebView(
                             super.onPageFinished(view, url)
                             view?.evaluateJavascript(INJECTED_INTERACTION_JS, null)
 
-                            // Restore scroll position after "Back to previous spot"
+                            // Restore scroll position after "Back to previous spot", anchor jump, or saved progress
                             if (pendingRestoreScrollY >= 0) {
                                 val targetY = pendingRestoreScrollY
                                 pendingRestoreScrollY = -1
@@ -354,6 +379,20 @@ fun EpubWebView(
                                 val frag = pendingFragment!!
                                 pendingFragment = null
                                 view?.postDelayed({ view.scrollToFragment(frag) }, 150L)
+                            } else if (pendingInitialFraction > 0.01f) {
+                                val frac = pendingInitialFraction
+                                pendingInitialFraction = 0f
+                                view?.postDelayed({
+                                    view.evaluateJavascript(
+                                        """
+                                        (function() {
+                                            var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                                            window.scrollTo(0, Math.round(maxScroll * $frac));
+                                        })();
+                                        """.trimIndent(),
+                                        null
+                                    )
+                                }, 180L)
                             }
                         }
                     }
@@ -627,6 +666,19 @@ private val INJECTED_INTERACTION_JS = """
             PustakBridge.onSelection(txt);
         }, 140);
     });
+
+    // Debounced scroll progress listener -> auto-save reading position within chapter
+    var scrollTimer = null;
+    window.addEventListener('scroll', function() {
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(function() {
+            var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+            var frac = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+            if (window.PustakBridge && PustakBridge.onScrollProgress) {
+                PustakBridge.onScrollProgress(frac);
+            }
+        }, 600);
+    }, { passive: true });
 
     // Smart horizontal swipe -> next/previous chapter
     // Skips multi-touch, active text selection, tables, code blocks, images, and links
@@ -906,4 +958,17 @@ private fun guessMimeType(name: String): String {
         "otf" -> "font/otf"
         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
+}
+
+private fun decodeSampledBitmap(bytes: ByteArray, maxDimension: Int): Bitmap? {
+    return runCatching {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        var sampleSize = 1
+        while (boundsOpts.outWidth / sampleSize > maxDimension || boundsOpts.outHeight / sampleSize > maxDimension) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }.getOrNull()
 }

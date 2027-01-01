@@ -132,6 +132,10 @@ fun PdfReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showAnnotationsSheet by remember { mutableStateOf(false) }
 
+    // Keep screen awake and match system bar icon contrast to active PDF theme
+    KeepScreenOn()
+    SyncSystemBarColors(isDarkTheme = palette.isDark)
+
     // Track reading session automatically
     TrackReadingSession(
         bookId = book.id,

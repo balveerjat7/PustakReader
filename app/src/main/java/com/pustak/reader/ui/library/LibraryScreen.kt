@@ -130,13 +130,17 @@ fun LibraryScreen(
         }
     }
 
-    val continueBook = remember(books) {
-        books.filter { it.lastReadAt > 0L && File(it.filePath).exists() }.maxByOrNull { it.lastReadAt }
-            ?: books.firstOrNull { File(it.filePath).exists() }
+    val missingBookIds = remember(books) {
+        books.filter { !File(it.filePath).exists() }.map { it.id }.toSet()
+    }
+
+    val continueBook = remember(books, missingBookIds) {
+        books.filter { it.lastReadAt > 0L && it.id !in missingBookIds }.maxByOrNull { it.lastReadAt }
+            ?: books.firstOrNull { it.id !in missingBookIds }
     }
 
     fun handleBookClick(book: BookEntity) {
-        if (File(book.filePath).exists()) {
+        if (book.id !in missingBookIds && File(book.filePath).exists()) {
             onOpenBook(book)
         } else {
             missingFileBook = book
@@ -338,7 +342,7 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(filteredBooks, key = { it.id }) { book ->
-                        val isMissing = !File(book.filePath).exists()
+                        val isMissing = book.id in missingBookIds
                         BookGridCard(
                             book = book,
                             isMissing = isMissing,
@@ -353,7 +357,7 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filteredBooks, key = { it.id }) { book ->
-                        val isMissing = !File(book.filePath).exists()
+                        val isMissing = book.id in missingBookIds
                         BookListRow(
                             book = book,
                             isMissing = isMissing,

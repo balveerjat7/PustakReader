@@ -127,6 +127,10 @@ fun EpubReaderScreen(
     var actionTargetBlockIndex by remember { mutableIntStateOf(0) }
     var webSelectionText by remember { mutableStateOf("") }
 
+    // Keep screen awake and match system bar icon contrast to the active reading theme
+    KeepScreenOn()
+    SyncSystemBarColors(isDarkTheme = palette.isDark)
+
     // Automatically track EPUB reading sessions & chapters finished
     TrackReadingSession(
         bookId = book.id,
@@ -214,6 +218,19 @@ fun EpubReaderScreen(
                     chapterHref = currentChapterRef.href,
                     chapters = meta.chapters,
                     settings = settings,
+                    initialScrollFraction = if (currentChapterIndex == book.currentUnit) book.currentScrollFraction else 0f,
+                    onScrollProgressChanged = { frac ->
+                        scope.launch {
+                            val pct = (((currentChapterIndex + frac) / totalChapters.coerceAtLeast(1)) * 100f)
+                                .toInt().coerceIn(0, 100)
+                            app.database.bookDao().updateProgress(
+                                bookId = book.id,
+                                unit = currentChapterIndex,
+                                scrollFraction = frac,
+                                progressPercent = pct
+                            )
+                        }
+                    },
                     onTap = { showChrome = !showChrome },
                     onSelectionChanged = { webSelectionText = it },
                     onNavigateChapter = { idx ->
@@ -221,32 +238,6 @@ fun EpubReaderScreen(
                     },
                     onSwipeChapter = { delta -> swipeChapter(delta) }
                 )
-            }
-            if (webSelectionText.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = palette.accent,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = if (showChrome) 118.dp else 20.dp)
-                        .clickable {
-                            val picked = webSelectionText.trim()
-                            actionTargetBlockIndex = 0
-                            actionTargetWord = picked
-                            actionTargetText = picked
-                        }
-                ) {
-                    Text(
-                        text = "Lookup \"${webSelectionText.take(22)}${if (webSelectionText.length > 22) "…" else ""}\"",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                    )
-                }
             }
         } else {
             LazyColumn(
@@ -534,46 +525,76 @@ fun EpubReaderScreen(
             }
         }
 
-        // Bottom Floating Progress Toolbar
-        AnimatedVisibility(
-            visible = showChrome,
-            enter = fadeIn() + slideInVertically { it },
-            exit = fadeOut() + slideOutVertically { it },
-            modifier = Modifier.align(Alignment.BottomCenter)
+        // Bottom stack: floating Lookup pill ALWAYS sits cleanly above the progress toolbar
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                color = palette.surface.copy(alpha = 0.96f),
-                shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
+            if (settings.useWebViewEpubRenderer && webSelectionText.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = palette.accent,
+                    shadowElevation = 6.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .then(if (!showChrome) Modifier.navigationBarsPadding() else Modifier)
+                        .padding(bottom = if (showChrome) 10.dp else 18.dp)
+                        .clickable {
+                            val picked = webSelectionText.trim()
+                            actionTargetBlockIndex = 0
+                            actionTargetWord = picked
+                            actionTargetText = picked
+                        }
                 ) {
-                    val pct = (((currentChapterIndex + 1).toFloat() / totalChapters.coerceAtLeast(1)) * 100f).toInt()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Text(
+                        text = "Lookup \"${webSelectionText.take(22)}${if (webSelectionText.length > 22) "…" else ""}\"",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it }
+            ) {
+                Surface(
+                    color = palette.surface.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        Text(
-                            text = "Chapter ${currentChapterIndex + 1} / $totalChapters",
-                            color = palette.mutedText,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "$pct% read • Hold & drag to select",
-                            color = palette.mutedText,
-                            fontSize = 12.sp
-                        )
-                    }
-                    if (totalChapters > 1) {
-                        Slider(
-                            value = currentChapterIndex.toFloat(),
-                            onValueChange = { currentChapterIndex = it.toInt().coerceIn(0, totalChapters - 1) },
-                            valueRange = 0f..(totalChapters - 1).toFloat()
-                        )
+                        val pct = (((currentChapterIndex + 1).toFloat() / totalChapters.coerceAtLeast(1)) * 100f).toInt()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Chapter ${currentChapterIndex + 1} / $totalChapters",
+                                color = palette.mutedText,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = "$pct% read • Hold & drag to select",
+                                color = palette.mutedText,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (totalChapters > 1) {
+                            Slider(
+                                value = currentChapterIndex.toFloat(),
+                                onValueChange = { currentChapterIndex = it.toInt().coerceIn(0, totalChapters - 1) },
+                                valueRange = 0f..(totalChapters - 1).toFloat()
+                            )
+                        }
                     }
                 }
             }
