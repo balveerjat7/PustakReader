@@ -79,11 +79,10 @@ class BookImporter(
             if (pdfFile.exists()) {
                 val (pageCount, coverPath) = renderPdfCoverAndCount(pdfFile)
                 if (coverPath != null) {
-                    bookDao.updateBook(
-                        book.copy(
-                            coverPath = coverPath,
-                            totalUnits = pageCount.coerceAtLeast(book.totalUnits)
-                        )
+                    bookDao.updateCoverPath(
+                        bookId = book.id,
+                        coverPath = coverPath,
+                        totalUnits = pageCount
                     )
                 }
             }

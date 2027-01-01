@@ -350,8 +350,13 @@ private fun VocabWordCard(
                     Icon(Icons.Default.Delete, contentDescription = "Remove", modifier = Modifier.size(17.dp))
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Text(entry.definition, style = MaterialTheme.typography.bodyMedium)
+            val hasRealDefinition = entry.definition.isNotBlank() &&
+                entry.definition != "Saved from reading context" &&
+                entry.definition != "Online Hindi translation"
+            if (hasRealDefinition) {
+                Spacer(Modifier.height(6.dp))
+                Text(entry.definition, style = MaterialTheme.typography.bodyMedium)
+            }
             if (entry.hindiMeaning.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -403,9 +408,14 @@ private fun FlashcardsTab(
     onPronounce: (String, Boolean) -> Unit,
     onRate: (VocabEntryEntity, ReviewRating) -> Unit
 ) {
-    // Prioritize words due for review or lowest mastery first
+    // True SRS queue: due review cards (nextReviewAt <= now) first, oldest due first
     val ordered = remember(entries.size) {
-        entries.sortedWith(compareBy<VocabEntryEntity> { it.masteryLevel }.thenBy { it.nextReviewAt })
+        val now = System.currentTimeMillis()
+        entries.sortedWith(
+            compareBy<VocabEntryEntity> { if (it.nextReviewAt <= now) 0 else 1 }
+                .thenBy { it.nextReviewAt }
+                .thenBy { it.masteryLevel }
+        )
     }
     var currentIndex by remember { mutableIntStateOf(0) }
     var isFlipped by remember(currentIndex) { mutableStateOf(false) }
@@ -497,11 +507,24 @@ private fun FlashcardsTab(
                         )
                         Spacer(Modifier.height(8.dp))
                     }
-                    Text(
-                        text = card.definition,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center
-                    )
+                    val hasRealDef = card.definition.isNotBlank() &&
+                        card.definition != "Saved from reading context" &&
+                        card.definition != "Online Hindi translation"
+                    if (hasRealDef) {
+                        Text(
+                            text = card.definition,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    } else if (card.contextSentence.isNotBlank()) {
+                        Text(
+                            text = "\"${card.contextSentence}\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontStyle = FontStyle.Italic,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+                        )
+                    }
                     if (verbForms != null) {
                         Spacer(Modifier.height(8.dp))
                         Text(

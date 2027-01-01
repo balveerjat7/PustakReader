@@ -57,6 +57,9 @@ interface BookDao {
     @Update
     suspend fun updateBook(book: BookEntity)
 
+    @Query("UPDATE books SET coverPath = :coverPath, totalUnits = MAX(totalUnits, :totalUnits) WHERE id = :bookId")
+    suspend fun updateCoverPath(bookId: Long, coverPath: String, totalUnits: Int)
+
     @Query(
         "UPDATE books SET filePath = :filePath, coverPath = :coverPath, " +
             "fileSizeBytes = :fileSizeBytes, fileHash = :fileHash, totalUnits = :totalUnits " +
@@ -158,7 +161,7 @@ suspend fun VocabDao.upsertEnriched(
 ) {
     val cleanWord = word.trim().lowercase()
     if (cleanWord.isEmpty()) return
-    val cleanContext = contextSentence.trim().take(220)
+    val cleanContext = contextSentence.trim().take(280)
     val placeholderDefs = setOf("Online Hindi translation", "Saved from reading context", "")
     val existing = findByWord(cleanWord)
     if (existing != null) {

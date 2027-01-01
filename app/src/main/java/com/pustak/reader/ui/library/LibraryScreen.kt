@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,8 @@ import androidx.compose.ui.unit.sp
 import com.pustak.reader.data.book.ScannedBookCandidate
 import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.stats.ReadingStatsHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
@@ -131,8 +134,11 @@ fun LibraryScreen(
         }
     }
 
-    val missingBookIds = remember(books) {
-        books.filter { !File(it.filePath).exists() }.map { it.id }.toSet()
+    var missingBookIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    LaunchedEffect(books) {
+        missingBookIds = withContext(Dispatchers.IO) {
+            books.filter { !File(it.filePath).exists() }.map { it.id }.toSet()
+        }
     }
 
     val continueBook = remember(books, missingBookIds) {

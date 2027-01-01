@@ -219,8 +219,7 @@ fun EpubWebView(
         settings.tapToRevealHindiHints,
         settings.savedWordsUnderlineEnabled,
         hindiHintsJson,
-        savedWordsJson,
-        highlightsJson
+        savedWordsJson
     ) {
         val wv = webViewRef ?: return@LaunchedEffect
         val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
@@ -228,9 +227,18 @@ fun EpubWebView(
         val revealFlag = if (settings.tapToRevealHindiHints) "true" else "false"
         val safeHints = hindiHintsJson.ifBlank { "{}" }
         val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson.ifBlank { "[]" } else "[]"
-        val safeHighlights = highlightsJson.ifBlank { "[]" }
+        val safeHighlights = latestHighlightsJson
         wv.evaluateJavascript(
             "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $safeHints, $activeSaved); if (window.pustakApplyHighlights) window.pustakApplyHighlights($safeHighlights);",
+            null
+        )
+    }
+
+    LaunchedEffect(webViewRef, highlightsJson) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val safeHighlights = highlightsJson.ifBlank { "[]" }
+        wv.evaluateJavascript(
+            "if (window.pustakApplyHighlights) window.pustakApplyHighlights($safeHighlights);",
             null
         )
     }

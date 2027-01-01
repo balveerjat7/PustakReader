@@ -1056,9 +1056,9 @@ fun WordActionSheet(
                                                 onSaveVocabulary(
                                                     DictionaryResult(
                                                         word = ctx.word,
-                                                        definition = "Saved from reading context",
+                                                        definition = "",
                                                         hindiMeaning = ctx.contextualMeaning,
-                                                        example = contextSentence.take(220),
+                                                        example = contextSentence.take(280),
                                                         sourceLabel = "Google Translate"
                                                     )
                                                 )

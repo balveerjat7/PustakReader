@@ -82,6 +82,14 @@ jobs:
           echo "APP_VERSION_NAME=${VER}" >> "$GITHUB_ENV"
           echo "APP_VERSION_CODE=${VER_CODE}" >> "$GITHUB_ENV"
           echo "Version set to ${VER} (code ${VER_CODE}, tag ${TAG})"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            TAG_SHA="$(git rev-list -n 1 "refs/tags/${TAG}")"
+            HEAD_SHA="$(git rev-parse HEAD)"
+            if [ "$TAG_SHA" != "$HEAD_SHA" ]; then
+              echo "::error::Tag ${TAG} already exists at ${TAG_SHA}, which differs from checked-out HEAD ${HEAD_SHA}."
+              exit 1
+            fi
+          fi
 
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon

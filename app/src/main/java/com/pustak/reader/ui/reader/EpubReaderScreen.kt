@@ -1538,6 +1538,7 @@ internal fun WordSelectableText(
             buildAnnotatedString {
                 append(base)
                 val hlAlpha = if (isDarkTheme) 0.36f else 0.45f
+                val usedHighlightRanges = mutableListOf<IntRange>()
                 highlights.forEach { hl ->
                     val hlColor = HighlightColors.parseColor(hl.colorHex, alpha = hlAlpha)
                     val needle = hl.selectedText.replace(Regex("\\s+"), " ").trim()
@@ -1552,8 +1553,12 @@ internal fun WordSelectableText(
                                 .joinToString("\\s+") { Regex.escape(it) }
                             Regex(escaped, RegexOption.IGNORE_CASE)
                         }
-                        val match = pattern.find(text)
+                        val allMatches = pattern.findAll(text).toList()
+                        val match = allMatches.firstOrNull { m ->
+                            usedHighlightRanges.none { used -> used.first == m.range.first && used.last == m.range.last }
+                        } ?: allMatches.firstOrNull()
                         if (match != null) {
+                            usedHighlightRanges.add(match.range)
                             addStyle(
                                 SpanStyle(background = hlColor),
                                 match.range.first.coerceIn(0, text.length),
