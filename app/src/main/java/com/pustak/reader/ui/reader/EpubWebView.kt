@@ -932,18 +932,17 @@ private val INJECTED_INTERACTION_JS = """
             document.querySelectorAll('.pustak-para-hindi').forEach(function(el) { el.remove(); });
             if (!enable || !paraMap) return;
             var ps = document.querySelectorAll('p');
-            var keys = Object.keys(paraMap).sort(function(a, b) { return Number(a) - Number(b); });
-            var values = keys.map(function(k) { return paraMap[k]; }).filter(function(v) { return v && String(v).trim().length > 0; });
-            var pIdx = 0;
-            for (var i = 0; i < ps.length && pIdx < values.length; i++) {
+            for (var i = 0; i < ps.length; i++) {
                 var p = ps[i];
-                var txt = (p.innerText || p.textContent || '').trim();
-                if (txt.length < 12) continue;
+                var raw = (p.innerText || p.textContent || '').toLowerCase().replace(/\s+/g, ' ').trim();
+                if (raw.length < 12) continue;
+                var key = raw.slice(0, 60);
+                var hi = paraMap[key];
+                if (!hi) continue;
                 var d = document.createElement('div');
                 d.className = 'pustak-para-hindi';
-                d.textContent = values[pIdx];
+                d.textContent = hi;
                 p.insertAdjacentElement('afterend', d);
-                pIdx++;
             }
         } catch (err) {}
     };

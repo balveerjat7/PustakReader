@@ -157,8 +157,9 @@ fun EpubReaderScreen(
         arr.toString()
     }
     var showRecapSheet by remember { mutableStateOf(false) }
-    val paragraphHindiCache = remember(currentChapterIndex, book.id) {
-        androidx.compose.runtime.mutableStateMapOf<Int, String>()
+    var loadedChapterIndex by remember { mutableIntStateOf(-1) }
+    val paragraphHindiCache = remember(book.id) {
+        androidx.compose.runtime.mutableStateMapOf<String, String>()
     }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
@@ -215,11 +216,13 @@ fun EpubReaderScreen(
     LaunchedEffect(metadata, currentChapterIndex) {
         val meta = metadata ?: return@LaunchedEffect
         val chapter = meta.chapters.getOrNull(currentChapterIndex) ?: return@LaunchedEffect
+        val targetIdx = currentChapterIndex
         tts.stop()
         val blocks = withContext(Dispatchers.IO) {
             EpubParser.loadChapterBlocks(File(book.filePath), chapter.href)
         }
         chapterBlocks = blocks
+        loadedChapterIndex = targetIdx
         listState.scrollToItem(0)
 
         val total = meta.chapters.size.coerceAtLeast(1)
@@ -334,27 +337,37 @@ fun EpubReaderScreen(
         }
     }
 
-    val paragraphHindiJson = remember(settings.paragraphHindiEnabled, paragraphHindiCache.size, currentChapterIndex) {
-        if (!settings.paragraphHindiEnabled || paragraphHindiCache.isEmpty()) "{}"
+    val paragraphHindiJson = remember(settings.paragraphHindiEnabled, paragraphHindiCache.size, loadedChapterIndex, currentChapterIndex) {
+        if (!settings.paragraphHindiEnabled || loadedChapterIndex != currentChapterIndex || paragraphHindiCache.isEmpty()) "{}"
         else {
             val obj = JSONObject()
-            paragraphHindiCache.forEach { (idx, hi) -> obj.put(idx.toString(), hi) }
+            chapterBlocks.filter { it.type == BlockType.PARAGRAPH && it.text.length >= 12 }.forEach { blk ->
+                val key = blk.text.lowercase().replace(Regex("\\s+"), " ").trim().take(60)
+                val hi = paragraphHindiCache[key]
+                if (!hi.isNullOrBlank()) obj.put(key, hi)
+            }
             obj.toString()
         }
     }
 
-    LaunchedEffect(chapterBlocks, settings.paragraphHindiEnabled, settings.useWebViewEpubRenderer) {
+    LaunchedEffect(loadedChapterIndex, currentChapterIndex, settings.paragraphHindiEnabled, settings.useWebViewEpubRenderer) {
         if (!settings.paragraphHindiEnabled) return@LaunchedEffect
+        if (loadedChapterIndex != currentChapterIndex) return@LaunchedEffect
+        val targetChapter = currentChapterIndex
         val targets = chapterBlocks.filter { it.type == BlockType.PARAGRAPH && it.text.length >= 12 }.take(18)
         for (blk in targets) {
-            if (!paragraphHindiCache.containsKey(blk.index)) {
+            if (currentChapterIndex != targetChapter) return@LaunchedEffect
+            val key = blk.text.lowercase().replace(Regex("\\s+"), " ").trim().take(60)
+            if (!paragraphHindiCache.containsKey(key)) {
                 val res = app.dictionaryRepository.translateInline(
                     text = blk.text.take(450),
                     targetLangCode = "hi",
                     targetLangName = "Hindi"
                 )
-                res.getOrNull()?.takeIf { it.isNotBlank() }?.let {
-                    paragraphHindiCache[blk.index] = it
+                if (currentChapterIndex == targetChapter) {
+                    res.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                        paragraphHindiCache[key] = it
+                    }
                 }
             }
         }
@@ -561,19 +574,22 @@ fun EpubReaderScreen(
                                 onSelectionComplete = onSelectionComplete
                             )
                             if (settings.paragraphHindiEnabled && block.text.length >= 12) {
-                                LaunchedEffect(block.index, settings.paragraphHindiEnabled) {
-                                    if (!paragraphHindiCache.containsKey(block.index)) {
+                                val pKey = remember(block.text) {
+                                    block.text.lowercase().replace(Regex("\\s+"), " ").trim().take(60)
+                                }
+                                LaunchedEffect(pKey, settings.paragraphHindiEnabled) {
+                                    if (!paragraphHindiCache.containsKey(pKey)) {
                                         val res = app.dictionaryRepository.translateInline(
                                             text = block.text.take(450),
                                             targetLangCode = "hi",
                                             targetLangName = "Hindi"
                                         )
                                         res.getOrNull()?.takeIf { it.isNotBlank() }?.let {
-                                            paragraphHindiCache[block.index] = it
+                                            paragraphHindiCache[pKey] = it
                                         }
                                     }
                                 }
-                                paragraphHindiCache[block.index]?.let { hindiLine ->
+                                paragraphHindiCache[pKey]?.let { hindiLine ->
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = hindiLine,
