@@ -895,8 +895,9 @@ fun PdfReaderScreen(
     }
 
     lookupText?.let { text ->
-        val pdfContextSentence = remember(pagePlainText, lookupWord, text) {
-            EnglishHelper.extractContainingSentence(pagePlainText, lookupWord.ifBlank { text })
+        val pdfContextSentence = remember(currentPageWords, lookupWord, text) {
+            val fullPageText = currentPageWords.joinToString(" ") { it.text }
+            EnglishHelper.extractContainingSentence(fullPageText, lookupWord.ifBlank { text })
         }
         WordActionSheet(
             initialText = text,
