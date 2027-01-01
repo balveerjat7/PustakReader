@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,6 +165,10 @@ fun EpubWebView(
             isDark = palette.isDark
         )
     }
+    val latestSettings by rememberUpdatedState(settings)
+    val latestHindiHintsJson by rememberUpdatedState(hindiHintsJson)
+    val latestSavedWordsJson by rememberUpdatedState(savedWordsJson)
+    val latestCssString by rememberUpdatedState(cssString)
 
     // Re-inject CSS whenever user adjusts theme, font size, font family, spacing, or margins
     LaunchedEffect(webViewRef, cssString) {
@@ -309,7 +314,7 @@ fun EpubWebView(
                                 .getOrNull() ?: return null
 
                             if (mimeType == "text/html" || mimeType == "application/xhtml+xml") {
-                                val html = injectBridgeAndCss(String(bytes, Charsets.UTF_8), cssString)
+                                val html = injectBridgeAndCss(String(bytes, Charsets.UTF_8), latestCssString)
                                 return WebResourceResponse(
                                     "text/html",
                                     "UTF-8",
@@ -391,12 +396,14 @@ fun EpubWebView(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             view?.evaluateJavascript(INJECTED_INTERACTION_JS, null)
-                            val bionicFlag = if (settings.bionicReadingEnabled) "true" else "false"
-                            val hintsFlag = if (settings.inlineHindiHintsEnabled) "true" else "false"
-                            val revealFlag = if (settings.tapToRevealHindiHints) "true" else "false"
-                            val activeSaved = if (settings.savedWordsUnderlineEnabled) savedWordsJson else "[]"
+                            val curSettings = latestSettings
+                            val bionicFlag = if (curSettings.bionicReadingEnabled) "true" else "false"
+                            val hintsFlag = if (curSettings.inlineHindiHintsEnabled) "true" else "false"
+                            val revealFlag = if (curSettings.tapToRevealHindiHints) "true" else "false"
+                            val activeSaved = if (curSettings.savedWordsUnderlineEnabled) latestSavedWordsJson else "[]"
+                            val hintsJson = latestHindiHintsJson
                             view?.evaluateJavascript(
-                                "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $hindiHintsJson, $activeSaved);",
+                                "if (window.pustakApplyLearning) window.pustakApplyLearning($bionicFlag, $hintsFlag, $revealFlag, $hintsJson, $activeSaved);",
                                 null
                             )
 
