@@ -81,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pustak.reader.data.book.EpubChapterRef
+import com.pustak.reader.data.dictionary.ContextualWordResult
 import com.pustak.reader.data.dictionary.DictionaryRepository
 import com.pustak.reader.data.dictionary.DictionaryResult
 import com.pustak.reader.data.dictionary.ExternalDictionaryLauncher
@@ -672,6 +673,7 @@ fun AnnotationsSheet(
 fun WordActionSheet(
     initialText: String,
     initialWord: String = "",
+    contextSentence: String = "",
     dictionaryRepository: DictionaryRepository,
     targetLanguageCode: String,
     targetLanguageName: String,
@@ -726,6 +728,9 @@ fun WordActionSheet(
     var dictStatus by remember { mutableStateOf<String?>(null) }
     var isLoadingDict by remember { mutableStateOf(false) }
 
+    var contextResult by remember { mutableStateOf<ContextualWordResult?>(null) }
+    var isLoadingContext by remember { mutableStateOf(false) }
+
     var translatedText by remember { mutableStateOf<String?>(null) }
     var translateError by remember { mutableStateOf<String?>(null) }
     var isLoadingTranslate by remember { mutableStateOf(false) }
@@ -758,6 +763,26 @@ fun WordActionSheet(
         dictStatus = if (offline == null) {
             "Not in bundled offline dictionary. Try Online Lookup, Wikipedia, or an External Dictionary app."
         } else null
+    }
+
+    // Auto-fetch non-AI sentence-context meaning when a word is selected from a real book sentence
+    LaunchedEffect(lookupWord, contextSentence, targetLanguageCode) {
+        val cleanWord = dictionaryRepository.cleanQuery(lookupWord)
+        val cleanSent = contextSentence.trim()
+        if (cleanWord.isBlank() || cleanSent.isBlank() || cleanWord.split(Regex("\\s+")).size > 3) {
+            contextResult = null
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(220)
+        isLoadingContext = true
+        val res = dictionaryRepository.translateWordInContext(
+            rawWord = cleanWord,
+            sentence = cleanSent,
+            targetLangCode = targetLanguageCode,
+            targetLangName = targetLanguageName
+        )
+        isLoadingContext = false
+        contextResult = res.getOrNull()
     }
 
     // Auto-fetch Wikipedia when the user opens the Wikipedia tab or switches EN/HI
@@ -987,6 +1012,78 @@ fun WordActionSheet(
                     }
 
                     Spacer(Modifier.height(10.dp))
+
+                    // Non-AI Sentence-Context Meaning Card (automatic when selected from a book sentence)
+                    if (isLoadingContext) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Finding meaning in this sentence…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (contextResult != null) {
+                        val ctx = contextResult!!
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(11.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (ctx.usedSentenceContext) "Context Meaning ($targetLanguageName)" else "Sentence Meaning ($targetLanguageName)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (ctx.contextualMeaning.isNotBlank() && dictResult == null) {
+                                        TextButton(
+                                            onClick = {
+                                                onSaveVocabulary(
+                                                    DictionaryResult(
+                                                        word = ctx.word,
+                                                        definition = ctx.fullSentenceTranslation.ifBlank { contextSentence.take(120) },
+                                                        hindiMeaning = ctx.contextualMeaning,
+                                                        sourceLabel = "Context NMT"
+                                                    )
+                                                )
+                                                Toast.makeText(context, "Saved \"${ctx.word}\" to Vocabulary", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Text("+ Save", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                if (ctx.contextualMeaning.isNotBlank()) {
+                                    Text(
+                                        text = "${ctx.word} → ${ctx.contextualMeaning}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                if (ctx.fullSentenceTranslation.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = ctx.fullSentenceTranslation,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
 
                     if (isLoadingDict) {
                         Box(

@@ -112,6 +112,7 @@ fun EpubWebView(
     onScrollProgressChanged: (Float) -> Unit = {},
     onTap: () -> Unit,
     onSelectionChanged: (String) -> Unit,
+    onSelectionContextChanged: (String) -> Unit = {},
     onNavigateChapter: (Int) -> Unit,
     onSwipeChapter: (Int) -> Unit = {},
     modifier: Modifier = Modifier
@@ -176,6 +177,7 @@ fun EpubWebView(
     val latestZipFile by rememberUpdatedState(zipFile)
     val latestOnTap by rememberUpdatedState(onTap)
     val latestOnSelectionChanged by rememberUpdatedState(onSelectionChanged)
+    val latestOnSelectionContextChanged by rememberUpdatedState(onSelectionContextChanged)
     val latestOnNavigateChapter by rememberUpdatedState(onNavigateChapter)
     val latestOnSwipeChapter by rememberUpdatedState(onSwipeChapter)
     val latestOnScrollProgressChanged by rememberUpdatedState(onScrollProgressChanged)
@@ -270,7 +272,18 @@ fun EpubWebView(
                         object {
                             @JavascriptInterface
                             fun onSelection(text: String) {
-                                post { latestOnSelectionChanged(text.trim()) }
+                                post {
+                                    latestOnSelectionChanged(text.trim())
+                                    if (text.trim().isEmpty()) latestOnSelectionContextChanged("")
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onSelectionWithContext(text: String, sentence: String) {
+                                post {
+                                    latestOnSelectionChanged(text.trim())
+                                    latestOnSelectionContextChanged(sentence.trim())
+                                }
                             }
 
                             @JavascriptInterface
@@ -751,14 +764,40 @@ private val INJECTED_INTERACTION_JS = """
         wrap.appendChild(table);
     });
 
-    // Selection change listener -> floating Lookup pill
+    function pustakGetSelectionSentence(sel, txt) {
+        try {
+            if (!sel || !sel.anchorNode || !txt) return '';
+            var el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+            if (!el) return '';
+            var blk = el.closest ? el.closest('p, li, blockquote, h1, h2, h3, h4, td, dd, div') : el;
+            if (!blk) return '';
+            var clone = blk.cloneNode(true);
+            clone.querySelectorAll('.pustak-hindi-gloss, .pustak-para-hindi').forEach(function(g) { g.remove(); });
+            var full = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!full) return '';
+            var parts = full.split(/(?<=[.!?।])\s+/);
+            var low = txt.toLowerCase();
+            for (var i = 0; i < parts.length; i++) {
+                if (parts[i].toLowerCase().indexOf(low) !== -1) {
+                    return parts[i].slice(0, 260);
+                }
+            }
+            return full.slice(0, 260);
+        } catch (err) { return ''; }
+    }
+
+    // Selection change listener -> floating Lookup pill + pure-English context sentence
     var selTimer = null;
     document.addEventListener('selectionchange', function() {
         clearTimeout(selTimer);
         selTimer = setTimeout(function() {
             var sel = window.getSelection();
             var txt = sel ? sel.toString().trim() : '';
-            PustakBridge.onSelection(txt);
+            if (txt && window.PustakBridge && PustakBridge.onSelectionWithContext) {
+                PustakBridge.onSelectionWithContext(txt, pustakGetSelectionSentence(sel, txt));
+            } else {
+                PustakBridge.onSelection(txt);
+            }
         }, 140);
     });
 

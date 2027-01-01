@@ -144,8 +144,10 @@ fun EpubReaderScreen(
     var offlineDictMap by remember { mutableStateOf<Map<String, DictionaryResult>>(emptyMap()) }
     var actionTargetText by remember { mutableStateOf<String?>(null) }
     var actionTargetWord by remember { mutableStateOf("") }
+    var actionTargetContextSentence by remember { mutableStateOf("") }
     var actionTargetBlockIndex by remember { mutableIntStateOf(0) }
     var webSelectionText by remember { mutableStateOf("") }
+    var webSelectionSentence by remember { mutableStateOf("") }
 
     val tts = rememberTtsController()
     LaunchedEffect(settings.ttsRate) {
@@ -483,6 +485,7 @@ fun EpubReaderScreen(
                     },
                     onTap = { showChrome = !showChrome },
                     onSelectionChanged = { webSelectionText = it },
+                    onSelectionContextChanged = { webSelectionSentence = it },
                     onNavigateChapter = { idx ->
                         currentChapterIndex = idx.coerceIn(0, meta.chapters.lastIndex)
                     },
@@ -561,6 +564,7 @@ fun EpubReaderScreen(
                     val onSelectionComplete: (String) -> Unit = { selected ->
                         actionTargetBlockIndex = block.index
                         actionTargetWord = selected
+                        actionTargetContextSentence = EnglishHelper.extractContainingSentence(block.text, selected)
                         actionTargetText = selected.ifBlank { block.text }
                     }
                     val onParagraphTap: () -> Unit = {
@@ -937,6 +941,9 @@ fun EpubReaderScreen(
                             val picked = webSelectionText.trim()
                             actionTargetBlockIndex = 0
                             actionTargetWord = picked
+                            actionTargetContextSentence = webSelectionSentence.ifBlank {
+                                EnglishHelper.extractContainingSentence(chapterPlainText, picked)
+                            }
                             actionTargetText = picked
                         }
                 ) {
@@ -1267,6 +1274,7 @@ fun EpubReaderScreen(
         WordActionSheet(
             initialText = text,
             initialWord = actionTargetWord,
+            contextSentence = actionTargetContextSentence,
             dictionaryRepository = app.dictionaryRepository,
             targetLanguageCode = settings.targetLanguageCode,
             targetLanguageName = settings.targetLanguageName,
@@ -1290,7 +1298,7 @@ fun EpubReaderScreen(
                                 definition = result.definition,
                                 hindiMeaning = result.hindiMeaning,
                                 sourceBookTitle = book.title,
-                                contextSentence = text.take(200)
+                                contextSentence = actionTargetContextSentence.ifBlank { text }.take(220)
                             )
                         )
                     }
@@ -1323,6 +1331,7 @@ fun EpubReaderScreen(
             onDismiss = {
                 actionTargetText = null
                 actionTargetWord = ""
+                actionTargetContextSentence = ""
             }
         )
     }

@@ -895,9 +895,13 @@ fun PdfReaderScreen(
     }
 
     lookupText?.let { text ->
+        val pdfContextSentence = remember(pagePlainText, lookupWord, text) {
+            EnglishHelper.extractContainingSentence(pagePlainText, lookupWord.ifBlank { text })
+        }
         WordActionSheet(
             initialText = text,
             initialWord = lookupWord,
+            contextSentence = pdfContextSentence,
             dictionaryRepository = app.dictionaryRepository,
             targetLanguageCode = settings.targetLanguageCode,
             targetLanguageName = settings.targetLanguageName,
@@ -921,7 +925,7 @@ fun PdfReaderScreen(
                                 definition = result.definition,
                                 hindiMeaning = result.hindiMeaning,
                                 sourceBookTitle = book.title,
-                                contextSentence = text.take(200)
+                                contextSentence = pdfContextSentence.ifBlank { text }.take(220)
                             )
                         )
                     }

@@ -34,6 +34,13 @@ data class WikipediaResult(
     val langCode: String = "en"
 )
 
+data class ContextualWordResult(
+    val word: String,
+    val contextualMeaning: String,
+    val fullSentenceTranslation: String,
+    val usedSentenceContext: Boolean
+)
+
 data class LanguageOption(val code: String, val name: String)
 
 val SUPPORTED_TRANSLATION_LANGUAGES = listOf(
@@ -305,10 +312,150 @@ class DictionaryRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Non-AI sentence-context translation (zero API key!).
+     * Wraps [rawWord] inside its real [sentence] with `[[...]]` markers and asks Google Neural MT
+     * to translate the full sentence so dual-meaning words (e.g. "grave", "light", "fair", "left")
+     * resolve to the exact sense used in that sentence. Falls back cleanly to single-word NMT
+     * if markers are reordered/dropped.
+     */
+    suspend fun translateWordInContext(
+        rawWord: String,
+        sentence: String,
+        targetLangCode: String = "hi",
+        targetLangName: String = "Hindi"
+    ): Result<ContextualWordResult> = withContext(Dispatchers.IO) {
+        val word = cleanQuery(rawWord)
+        val cleanSentence = sentence.replace(Regex("\\s+"), " ").trim().take(280)
+        if (word.isEmpty()) return@withContext Result.failure(IllegalArgumentException("No word selected."))
+        if (cleanSentence.isEmpty() || cleanSentence.equals(word, ignoreCase = true)) {
+            val single = translateInline(word, targetLangCode, targetLangName)
+            return@withContext single.map {
+                ContextualWordResult(
+                    word = word,
+                    contextualMeaning = it,
+                    fullSentenceTranslation = "",
+                    usedSentenceContext = false
+                )
+            }
+        }
+
+        val cKey = contextCacheKey(word, cleanSentence)
+        if (targetLangCode == "hi") {
+            ensureOnlineCacheLoaded()
+            val cachedCtx = contextHindiCache[cKey]
+            val cachedFull = contextSentenceCache[com.pustak.reader.data.learning.EnglishHelper.paragraphKey(cleanSentence).take(32)]
+            if (!cachedCtx.isNullOrBlank() && isValidSingleWordHint(word, cachedCtx, "hi")) {
+                return@withContext Result.success(
+                    ContextualWordResult(
+                        word = word,
+                        contextualMeaning = cachedCtx,
+                        fullSentenceTranslation = cachedFull.orEmpty(),
+                        usedSentenceContext = true
+                    )
+                )
+            }
+        }
+
+        runCatching {
+            val wrapped = wrapWordInSentence(cleanSentence, word)
+            var contextualMeaning = ""
+            var fullSentence = ""
+            var usedContext = false
+
+            if (wrapped != cleanSentence) {
+                val markedTrans = runCatching { requestGoogleTranslate(wrapped, targetLangCode) }.getOrNull()
+                if (!markedTrans.isNullOrBlank() && isValidTranslation(wrapped, markedTrans, targetLangCode)) {
+                    fullSentence = stripMarkers(markedTrans)
+                    val extracted = extractMarkedTranslation(markedTrans)
+                    if (!extracted.isNullOrBlank() &&
+                        (targetLangCode != "hi" || isValidSingleWordHint(word, extracted, "hi"))
+                    ) {
+                        contextualMeaning = extracted
+                        usedContext = true
+                    }
+                }
+            }
+
+            if (fullSentence.isBlank()) {
+                fullSentence = runCatching { requestGoogleTranslate(cleanSentence, targetLangCode) }.getOrNull()
+                    ?.takeIf { isValidTranslation(cleanSentence, it, targetLangCode) }
+                    ?.let { stripMarkers(it) }
+                    .orEmpty()
+            }
+
+            if (contextualMeaning.isBlank()) {
+                val single = translateInline(word, targetLangCode, targetLangName).getOrNull()
+                    ?.substringBefore('/')?.substringBefore(',')?.trim().orEmpty()
+                if (single.isNotBlank() && (targetLangCode != "hi" || isValidSingleWordHint(word, single, "hi"))) {
+                    contextualMeaning = single
+                }
+            }
+
+            if (targetLangCode == "hi" && contextualMeaning.isNotBlank()) {
+                if (usedContext) {
+                    contextHindiCache[cKey] = contextualMeaning
+                }
+                if (fullSentence.isNotBlank()) {
+                    contextSentenceCache[com.pustak.reader.data.learning.EnglishHelper.paragraphKey(cleanSentence).take(32)] = fullSentence
+                }
+                saveOnlineCache()
+            }
+
+            if (contextualMeaning.isBlank() && fullSentence.isBlank()) {
+                throw IllegalStateException("No $targetLangName context translation available.")
+            }
+
+            ContextualWordResult(
+                word = word,
+                contextualMeaning = contextualMeaning,
+                fullSentenceTranslation = fullSentence,
+                usedSentenceContext = usedContext
+            )
+        }
+    }
+
     companion object {
         private val DEVANAGARI_REGEX = Regex("[\\u0900-\\u097F]")
         private val LATIN_REGEX = Regex("[A-Za-z]")
         private val DIGIT_REGEX = Regex("[0-9]")
+        private val MARKED_WORD_REGEX = Regex("""\[\[\s*([^\]]{1,36}?)\s*\]\]|【\s*([^】]{1,36}?)\s*】|«\s*([^»]{1,36}?)\s*»""")
+
+        internal fun wrapWordInSentence(sentence: String, word: String): String {
+            val cleanWord = word.trim()
+            if (cleanWord.isEmpty()) return sentence
+            val regex = Regex("\\b${Regex.escape(cleanWord)}\\b", RegexOption.IGNORE_CASE)
+            val match = regex.find(sentence) ?: return sentence
+            return sentence.replaceRange(match.range, "[[${match.value}]]")
+        }
+
+        internal fun extractMarkedTranslation(translatedSentence: String): String? {
+            val match = MARKED_WORD_REGEX.find(translatedSentence) ?: return null
+            val raw = listOf(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                ?.trim('"', '\'', '“', '”', '‘', '’', ',', '.', '।', '!', '?', ';', ':')
+                ?.replace(Regex("\\s+"), " ")
+                ?: return null
+            return raw.takeIf { it.isNotBlank() }
+        }
+
+        internal fun stripMarkers(text: String): String {
+            return text
+                .replace("[[", "")
+                .replace("]]", "")
+                .replace("【", "")
+                .replace("】", "")
+                .replace("«", "")
+                .replace("»", "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        internal fun contextCacheKey(word: String, sentence: String): String {
+            val sKey = com.pustak.reader.data.learning.EnglishHelper.paragraphKey(sentence).take(24)
+            return "${word.lowercase().trim()}|$sKey"
+        }
 
         internal fun isValidTranslation(source: String, translated: String, targetLangCode: String): Boolean {
             val clean = translated.trim()
@@ -471,6 +618,8 @@ class DictionaryRepository(private val context: Context) {
     }
 
     private val onlineHindiCache = ConcurrentHashMap<String, String>()
+    private val contextHindiCache = ConcurrentHashMap<String, String>()
+    private val contextSentenceCache = ConcurrentHashMap<String, String>()
     @Volatile
     private var cacheLoaded = false
     private val cacheLock = Any()
@@ -491,6 +640,7 @@ class DictionaryRepository(private val context: Context) {
     )
 
     private fun cacheFile(): File = File(context.filesDir, "online_hindi_cache_v2.json")
+    private fun contextCacheFile(): File = File(context.filesDir, "context_hindi_cache_v1.json")
 
     private fun ensureOnlineCacheLoaded() {
         if (cacheLoaded) return
@@ -522,6 +672,23 @@ class DictionaryRepository(private val context: Context) {
                     }
                 }
             }
+            runCatching {
+                val cf = contextCacheFile()
+                if (cf.exists()) {
+                    val obj = JSONObject(cf.readText(Charsets.UTF_8))
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = obj.optString(k, "").trim()
+                        val wordPart = k.substringBefore('|')
+                        if (k.contains('|') && isValidSingleWordHint(wordPart, v, "hi")) {
+                            contextHindiCache[k] = v
+                        } else {
+                            purgedAny = true
+                        }
+                    }
+                }
+            }
             cacheLoaded = true
             if (purgedAny) saveOnlineCache()
         }
@@ -531,14 +698,23 @@ class DictionaryRepository(private val context: Context) {
         synchronized(cacheLock) {
             runCatching {
                 val obj = JSONObject()
-                onlineHindiCache.forEach { (k, v) ->
-                    obj.put(k, v)
-                }
+                onlineHindiCache.forEach { (k, v) -> obj.put(k, v) }
                 val target = cacheFile()
                 val tmp = File(target.parentFile, "${target.name}.tmp")
                 tmp.writeText(obj.toString(), Charsets.UTF_8)
                 if (!tmp.renameTo(target)) {
                     target.writeText(obj.toString(), Charsets.UTF_8)
+                    tmp.delete()
+                }
+            }
+            runCatching {
+                val cObj = JSONObject()
+                contextHindiCache.entries.take(800).forEach { (k, v) -> cObj.put(k, v) }
+                val target = contextCacheFile()
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                tmp.writeText(cObj.toString(), Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(cObj.toString(), Charsets.UTF_8)
                     tmp.delete()
                 }
             }
@@ -565,8 +741,8 @@ class DictionaryRepository(private val context: Context) {
     /**
      * Extracts genuinely hard words from chapter text based on [learnerLevelName]
      * (real vocabulary difficulty — NOT raw character count!), skips proper nouns
-     * (words that only ever appear capitalized), uses offline/cached meanings immediately,
-     * and fetches missing words online via Neural MT (persisted cleanly to v2 cache).
+     * (words that only ever appear capitalized), and resolves each word's Hindi meaning
+     * using its REAL containing sentence via non-AI Neural MT marker extraction!
      */
     suspend fun extractAndFetchChapterHindiHints(
         chapterText: String,
@@ -595,9 +771,20 @@ class DictionaryRepository(private val context: Context) {
                     com.pustak.reader.data.learning.EnglishHelper.WordLevel.HARD
             }
 
-        val toFetch = candidates
-            .filter { !combined.containsKey(it) }
-            .take(maxOnlineCalls)
+        // First override with any already-cached exact sentence-context meanings for this chapter
+        val sentenceByWord = HashMap<String, String>(candidates.size)
+        val toFetch = mutableListOf<String>()
+        for (word in candidates) {
+            val sent = com.pustak.reader.data.learning.EnglishHelper.extractContainingSentence(chapterText, word, maxLen = 220)
+            sentenceByWord[word] = sent
+            val cKey = contextCacheKey(word, sent)
+            val cachedCtx = contextHindiCache[cKey]
+            if (!cachedCtx.isNullOrBlank() && isValidSingleWordHint(word, cachedCtx, "hi")) {
+                combined[word] = cachedCtx
+            } else if (!offline.containsKey(word) && toFetch.size < maxOnlineCalls) {
+                toFetch.add(word)
+            }
+        }
 
         if (toFetch.isEmpty()) return@withContext combined
 
@@ -607,10 +794,16 @@ class DictionaryRepository(private val context: Context) {
             toFetch.map { word ->
                 async {
                     semaphore.withPermit {
-                        val res = translateInline(word, "hi", "Hindi")
-                        val raw = res.getOrNull()?.substringBefore('/')?.substringBefore(',')?.trim().orEmpty()
+                        val sent = sentenceByWord[word].orEmpty()
+                        val res = translateWordInContext(word, sent, "hi", "Hindi")
+                        val ctx = res.getOrNull()
+                        val raw = ctx?.contextualMeaning?.substringBefore('/')?.substringBefore(',')?.trim().orEmpty()
                         if (isValidSingleWordHint(word, raw, "hi")) {
-                            onlineHindiCache[word] = raw
+                            if (ctx?.usedSentenceContext == true) {
+                                contextHindiCache[contextCacheKey(word, sent)] = raw
+                            } else {
+                                onlineHindiCache[word] = raw
+                            }
                             synchronized(combined) { combined[word] = raw }
                             addedAny = true
                         }

@@ -105,4 +105,26 @@ class DictionaryValidationTest {
         assertEquals(EnglishHelper.paragraphKey(rawEpub), EnglishHelper.paragraphKey(withDomArtifacts))
         assertTrue(EnglishHelper.paragraphKey(rawEpub).length <= 45)
     }
+
+    @Test
+    fun contextTranslationHelpers_extractSentenceAndMarkersAccurately() {
+        val paragraph = "It was late evening. He made a grave mistake in the dark hall. Everyone stayed quiet."
+        val sentence = EnglishHelper.extractContainingSentence(paragraph, "grave")
+        assertEquals("He made a grave mistake in the dark hall.", sentence)
+
+        val wrapped = DictionaryRepository.wrapWordInSentence(sentence, "grave")
+        assertEquals("He made a [[grave]] mistake in the dark hall.", wrapped)
+
+        assertEquals("गंभीर", DictionaryRepository.extractMarkedTranslation("उसने अंधेरे हॉल में एक [[गंभीर]] गलती की।"))
+        assertEquals("कब्र", DictionaryRepository.extractMarkedTranslation("वह 【कब्र】 के पास बैठ गया।"))
+        assertEquals("गंभीर", DictionaryRepository.extractMarkedTranslation("यह एक «गंभीर» मामला है।"))
+        assertEquals(
+            "उसने अंधेरे हॉल में एक गंभीर गलती की।",
+            DictionaryRepository.stripMarkers("उसने अंधेरे हॉल में एक [[गंभीर]] गलती की।")
+        )
+
+        val keyMistake = DictionaryRepository.contextCacheKey("grave", "He made a grave mistake.")
+        val keyTomb = DictionaryRepository.contextCacheKey("grave", "He sat near the grave.")
+        assertTrue(keyMistake != keyTomb)
+    }
 }
