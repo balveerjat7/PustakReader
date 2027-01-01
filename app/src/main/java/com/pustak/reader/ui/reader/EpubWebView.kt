@@ -1,6 +1,9 @@
 package com.pustak.reader.ui.reader
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
@@ -9,17 +12,59 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.pustak.reader.data.book.EpubChapterRef
 import com.pustak.reader.data.prefs.ReaderFontFamily
 import com.pustak.reader.data.prefs.ReaderSettings
@@ -30,6 +75,23 @@ import java.util.zip.ZipFile
 
 private const val VIRTUAL_HOST = "epub.pustak.local"
 private const val VIRTUAL_ORIGIN = "https://$VIRTUAL_HOST"
+
+private data class FootnotePopupData(
+    val title: String,
+    val content: String,
+    val targetChapterIndex: Int? = null,
+    val targetFragment: String? = null
+)
+
+private data class ZoomImageData(
+    val bitmap: Bitmap,
+    val altText: String
+)
+
+private data class LinkBackPoint(
+    val chapterIndex: Int,
+    val scrollY: Int
+)
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -43,10 +105,25 @@ fun EpubWebView(
     onNavigateChapter: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val palette = settings.themeMode.toPalette()
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
     val zipFile = remember(epubFile.absolutePath) {
         runCatching { ZipFile(epubFile) }.getOrNull()
+    }
+
+    var footnotePopup by remember { mutableStateOf<FootnotePopupData?>(null) }
+    var zoomImage by remember { mutableStateOf<ZoomImageData?>(null) }
+    var pendingFragment by remember { mutableStateOf<String?>(null) }
+    var pendingRestoreScrollY by remember { mutableIntStateOf(-1) }
+    var jumpBackPoint by remember { mutableStateOf<LinkBackPoint?>(null) }
+
+    val currentChapterIndex = remember(chapterHref, chapters) {
+        val clean = chapterHref.substringBefore('#').removePrefix("/")
+        chapters.firstOrNull { ch ->
+            ch.href.substringBefore('#').removePrefix("/").equals(clean, ignoreCase = true)
+        }?.index ?: 0
     }
 
     DisposableEffect(zipFile) {
@@ -56,7 +133,16 @@ fun EpubWebView(
     }
 
     val cssString = remember(settings, palette) {
-        buildReaderCss(settings, palette.background.toArgb(), palette.text.toArgb(), palette.accent.toArgb(), palette.divider.toArgb())
+        buildReaderCss(
+            settings = settings,
+            bgArgb = palette.background.toArgb(),
+            textArgb = palette.text.toArgb(),
+            mutedArgb = palette.mutedText.toArgb(),
+            accentArgb = palette.accent.toArgb(),
+            dividerArgb = palette.divider.toArgb(),
+            surfaceArgb = palette.surface.toArgb(),
+            isDark = palette.isDark
+        )
     }
 
     // Re-inject CSS whenever user adjusts theme, font size, font family, spacing, or margins
@@ -85,139 +171,510 @@ fun EpubWebView(
 
     LaunchedEffect(webViewRef, chapterUrl) {
         val wv = webViewRef ?: return@LaunchedEffect
-        if (wv.url != chapterUrl) {
+        if (wv.url?.substringBefore('#') != chapterUrl) {
             onSelectionChanged("")
             wv.loadUrl(chapterUrl)
         }
     }
 
-    AndroidView(
-        modifier = modifier.fillMaxSize(),
-        factory = { context ->
-            WebView(context).apply {
-                setBackgroundColor(palette.background.toArgb())
-                this.settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    builtInZoomControls = false
-                    displayZoomControls = false
-                    loadWithOverviewMode = true
-                    useWideViewPort = true
-                    cacheMode = WebSettings.LOAD_NO_CACHE
-                    textZoom = 100
-                }
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    setBackgroundColor(palette.background.toArgb())
+                    this.settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        builtInZoomControls = false
+                        displayZoomControls = false
+                        loadWithOverviewMode = true
+                        useWideViewPort = true
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                        textZoom = 100
+                    }
 
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onSelection(text: String) {
-                            post { onSelectionChanged(text.trim()) }
-                        }
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onSelection(text: String) {
+                                post { onSelectionChanged(text.trim()) }
+                            }
 
-                        @JavascriptInterface
-                        fun onTapPage() {
-                            post { onTap() }
-                        }
-                    },
-                    "PustakBridge"
-                )
+                            @JavascriptInterface
+                            fun onTapPage() {
+                                post { onTap() }
+                            }
 
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse? {
-                        val reqUrl = request?.url ?: return null
-                        if (reqUrl.host != VIRTUAL_HOST) return super.shouldInterceptRequest(view, request)
-                        val zip = zipFile ?: return null
-                        val rawPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty())
-                        val entry = zip.getEntry(rawPath)
-                            ?: zip.entries().asSequence().firstOrNull {
-                                it.name.equals(rawPath, ignoreCase = true) ||
-                                    it.name.endsWith("/$rawPath", ignoreCase = true)
-                            } ?: return null
+                            @JavascriptInterface
+                            fun onFootnote(label: String, text: String) {
+                                post {
+                                    val cleanText = text.trim()
+                                    if (cleanText.isNotBlank()) {
+                                        footnotePopup = FootnotePopupData(
+                                            title = label.ifBlank { "Footnote" },
+                                            content = cleanText
+                                        )
+                                    }
+                                }
+                            }
 
-                        val mimeType = guessMimeType(entry.name)
-                        val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }
-                            .getOrNull() ?: return null
+                            @JavascriptInterface
+                            fun onImageClick(srcUrl: String, altText: String) {
+                                post {
+                                    val zip = zipFile ?: return@post
+                                    val parsedPath = Uri.decode(
+                                        Uri.parse(srcUrl).path?.removePrefix("/").orEmpty()
+                                    )
+                                    val entry = findEntry(zip, parsedPath) ?: return@post
+                                    val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }.getOrNull()
+                                        ?: return@post
+                                    val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                                        ?: return@post
+                                    zoomImage = ZoomImageData(bmp, altText.trim())
+                                }
+                            }
+                        },
+                        "PustakBridge"
+                    )
 
-                        if (mimeType == "text/html" || mimeType == "application/xhtml+xml") {
-                            val html = injectBridgeAndCss(String(bytes, Charsets.UTF_8), cssString)
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            val reqUrl = request?.url ?: return null
+                            if (reqUrl.host != VIRTUAL_HOST) return super.shouldInterceptRequest(view, request)
+                            val zip = zipFile ?: return null
+                            val rawPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty())
+                            val entry = findEntry(zip, rawPath) ?: return null
+
+                            val mimeType = guessMimeType(entry.name)
+                            val bytes = runCatching { zip.getInputStream(entry).use { it.readBytes() } }
+                                .getOrNull() ?: return null
+
+                            if (mimeType == "text/html" || mimeType == "application/xhtml+xml") {
+                                val html = injectBridgeAndCss(String(bytes, Charsets.UTF_8), cssString)
+                                return WebResourceResponse(
+                                    "text/html",
+                                    "UTF-8",
+                                    ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
+                                )
+                            }
+
                             return WebResourceResponse(
-                                "text/html",
-                                "UTF-8",
-                                ByteArrayInputStream(html.toByteArray(Charsets.UTF_8))
+                                mimeType,
+                                if (mimeType.startsWith("text/") || mimeType.contains("css")) "UTF-8" else null,
+                                ByteArrayInputStream(bytes)
                             )
                         }
 
-                        return WebResourceResponse(
-                            mimeType,
-                            if (mimeType.startsWith("text/") || mimeType.contains("css")) "UTF-8" else null,
-                            ByteArrayInputStream(bytes)
-                        )
-                    }
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val reqUrl = request?.url ?: return false
+                            val scheme = reqUrl.scheme?.lowercase().orEmpty()
 
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean {
-                        val reqUrl = request?.url ?: return false
-                        if (reqUrl.host == VIRTUAL_HOST) {
-                            val targetPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty()).substringBefore('#')
-                            val targetFile = targetPath.substringAfterLast('/')
-                            val matchedChapter = chapters.firstOrNull { ch ->
-                                val chPath = ch.href.substringBefore('#').removePrefix("/")
-                                chPath.equals(targetPath, ignoreCase = true) ||
-                                    chPath.substringAfterLast('/').equals(targetFile, ignoreCase = true)
-                            }
-                            if (matchedChapter != null) {
-                                onNavigateChapter(matchedChapter.index)
+                            // Open external web links in system browser
+                            if ((scheme == "http" || scheme == "https") && reqUrl.host != VIRTUAL_HOST) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, reqUrl).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
                                 return true
                             }
+
+                            if (reqUrl.host == VIRTUAL_HOST) {
+                                val targetPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty()).substringBefore('#')
+                                val fragment = reqUrl.fragment?.takeIf { it.isNotBlank() }
+                                val targetFile = targetPath.substringAfterLast('/')
+                                val matchedChapter = chapters.firstOrNull { ch ->
+                                    val chPath = ch.href.substringBefore('#').removePrefix("/")
+                                    chPath.equals(targetPath, ignoreCase = true) ||
+                                        chPath.substringAfterLast('/').equals(targetFile, ignoreCase = true)
+                                }
+
+                                // Cross-chapter footnote popup preview if fragment looks like a note
+                                if (matchedChapter != null && fragment != null && isFootnoteFragment(fragment)) {
+                                    val zip = zipFile
+                                    if (zip != null) {
+                                        val noteText = extractFootnoteFromZip(zip, matchedChapter.href, fragment)
+                                        if (!noteText.isNullOrBlank()) {
+                                            footnotePopup = FootnotePopupData(
+                                                title = "Note",
+                                                content = noteText,
+                                                targetChapterIndex = matchedChapter.index,
+                                                targetFragment = fragment
+                                            )
+                                            return true
+                                        }
+                                    }
+                                }
+
+                                // Same-chapter anchor link: save jump-back point & scroll smoothly
+                                if (matchedChapter != null && matchedChapter.index == currentChapterIndex && fragment != null) {
+                                    jumpBackPoint = LinkBackPoint(currentChapterIndex, view?.scrollY ?: 0)
+                                    view?.scrollToFragment(fragment)
+                                    return true
+                                }
+
+                                // Cross-chapter internal link: save jump-back point & navigate with target fragment
+                                if (matchedChapter != null) {
+                                    jumpBackPoint = LinkBackPoint(currentChapterIndex, view?.scrollY ?: 0)
+                                    pendingFragment = fragment
+                                    onNavigateChapter(matchedChapter.index)
+                                    return true
+                                }
+                            }
+                            return false
                         }
-                        return false
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            view?.evaluateJavascript(INJECTED_INTERACTION_JS, null)
+
+                            // Restore scroll position after "Back to previous spot"
+                            if (pendingRestoreScrollY >= 0) {
+                                val targetY = pendingRestoreScrollY
+                                pendingRestoreScrollY = -1
+                                view?.postDelayed({ view.scrollTo(0, targetY) }, 120L)
+                            } else if (!pendingFragment.isNullOrBlank()) {
+                                val frag = pendingFragment!!
+                                pendingFragment = null
+                                view?.postDelayed({ view.scrollToFragment(frag) }, 150L)
+                            }
+                        }
                     }
 
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        view?.evaluateJavascript(
-                            """
-                            (function() {
-                                if (window.__pustakBound) return;
-                                window.__pustakBound = true;
-                                var selTimer = null;
-                                document.addEventListener('selectionchange', function() {
-                                    clearTimeout(selTimer);
-                                    selTimer = setTimeout(function() {
-                                        var sel = window.getSelection();
-                                        var txt = sel ? sel.toString().trim() : '';
-                                        PustakBridge.onSelection(txt);
-                                    }, 140);
-                                });
-                                document.addEventListener('click', function(e) {
-                                    if (e.target && e.target.closest('a')) return;
-                                    var sel = window.getSelection();
-                                    if (sel && sel.toString().trim().length > 0) return;
-                                    PustakBridge.onTapPage();
-                                });
-                            })();
-                            """.trimIndent(),
-                            null
-                        )
+                    webViewRef = this
+                    loadUrl(chapterUrl)
+                }
+            },
+            update = { wv ->
+                wv.setBackgroundColor(palette.background.toArgb())
+            }
+        )
+
+        // Floating "Back" chip after following an internal link
+        jumpBackPoint?.let { backPoint ->
+            AssistChip(
+                onClick = {
+                    jumpBackPoint = null
+                    if (backPoint.chapterIndex == currentChapterIndex) {
+                        webViewRef?.scrollTo(0, backPoint.scrollY)
+                    } else {
+                        pendingRestoreScrollY = backPoint.scrollY
+                        onNavigateChapter(backPoint.chapterIndex)
+                    }
+                },
+                label = { Text("Back to Ch. ${backPoint.chapterIndex + 1}") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 14.dp, top = 86.dp)
+            )
+        }
+    }
+
+    // Footnote Popup Dialog
+    footnotePopup?.let { note ->
+        AlertDialog(
+            onDismissRequest = { footnotePopup = null },
+            title = {
+                Text(
+                    text = note.title,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = note.content,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { footnotePopup = null }) {
+                    Text("Close")
+                }
+            },
+            dismissButton = {
+                if (note.targetChapterIndex != null && note.targetFragment != null) {
+                    TextButton(
+                        onClick = {
+                            jumpBackPoint = LinkBackPoint(currentChapterIndex, webViewRef?.scrollY ?: 0)
+                            pendingFragment = note.targetFragment
+                            onNavigateChapter(note.targetChapterIndex)
+                            footnotePopup = null
+                        }
+                    ) {
+                        Text("Go to Note")
                     }
                 }
-
-                webViewRef = this
-                loadUrl(chapterUrl)
             }
-        },
-        update = { wv ->
-            wv.setBackgroundColor(palette.background.toArgb())
+        )
+    }
+
+    // Full-screen Pinch-to-Zoom Image Viewer Dialog
+    zoomImage?.let { img ->
+        ImageZoomDialog(
+            data = img,
+            onDismiss = { zoomImage = null }
+        )
+    }
+}
+
+@Composable
+private fun ImageZoomDialog(
+    data: ZoomImageData,
+    onDismiss: () -> Unit
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                scale = 2.5f
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                        scale = nextScale
+                        if (nextScale > 1f) {
+                            offsetX += pan.x
+                            offsetY += pan.y
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    }
+                }
+        ) {
+            Image(
+                bitmap = data.bitmap.asImageBitmap(),
+                contentDescription = data.altText,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offsetX
+                        translationY = offsetY
+                    }
+            )
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(18.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close image viewer",
+                    tint = Color.White
+                )
+            }
+
+            if (data.altText.isNotBlank()) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                ) {
+                    Text(
+                        text = data.altText,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = "Pinch or double-tap to zoom",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 20.dp)
+                )
+            }
         }
+    }
+}
+
+private fun WebView.scrollToFragment(fragment: String) {
+    val safeId = fragment.replace("\\", "\\\\").replace("'", "\\'")
+    evaluateJavascript(
+        """
+        (function() {
+            var el = document.getElementById('$safeId') || document.querySelector('a[name="$safeId"]');
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        })();
+        """.trimIndent(),
+        null
     )
 }
+
+private fun findEntry(zip: ZipFile, rawPath: String) =
+    zip.getEntry(rawPath)
+        ?: zip.entries().asSequence().firstOrNull {
+            it.name.equals(rawPath, ignoreCase = true) ||
+                it.name.endsWith("/$rawPath", ignoreCase = true)
+        }
+
+private fun isFootnoteFragment(fragment: String): Boolean {
+    val lower = fragment.lowercase()
+    return lower.startsWith("fn") ||
+        lower.startsWith("note") ||
+        lower.startsWith("ftn") ||
+        lower.startsWith("en") ||
+        lower.startsWith("endnote") ||
+        lower.contains("footnote")
+}
+
+private fun extractFootnoteFromZip(zip: ZipFile, chapterHref: String, fragment: String): String? {
+    val cleanHref = chapterHref.substringBefore('#').removePrefix("/")
+    val entry = findEntry(zip, cleanHref) ?: return null
+    val html = runCatching { zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).readText() }
+        .getOrNull() ?: return null
+    val escaped = Regex.escape(fragment)
+    val blockRegex = Regex("(?is)<(?:aside|div|p|li|dd|span)[^>]*(?:id|name)=[\"']$escaped[\"'][^>]*>(.*?)</(?:aside|div|p|li|dd|span)>")
+    val match = blockRegex.find(html) ?: return null
+    return match.groupValues[1]
+        .replace(Regex("(?i)<br\\s*/?>"), "\n")
+        .replace(Regex("<[^>]+>"), "")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .takeIf { it.isNotBlank() }
+}
+
+private val INJECTED_INTERACTION_JS = """
+(function() {
+    if (window.__pustakBound) return;
+    window.__pustakBound = true;
+
+    // Wrap wide tables in scrollable containers for clean mobile reading
+    document.querySelectorAll('table').forEach(function(table) {
+        if (table.parentElement && table.parentElement.classList.contains('pustak-table-wrap')) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'pustak-table-wrap';
+        table.parentNode.insertBefore(wrap, table);
+        wrap.appendChild(table);
+    });
+
+    // Selection change listener -> floating Lookup pill
+    var selTimer = null;
+    document.addEventListener('selectionchange', function() {
+        clearTimeout(selTimer);
+        selTimer = setTimeout(function() {
+            var sel = window.getSelection();
+            var txt = sel ? sel.toString().trim() : '';
+            PustakBridge.onSelection(txt);
+        }, 140);
+    });
+
+    function isFootnoteLink(a) {
+        if (!a) return false;
+        var href = (a.getAttribute('href') || '').toLowerCase();
+        var epubType = (a.getAttribute('epub:type') || '').toLowerCase();
+        var role = (a.getAttribute('role') || '').toLowerCase();
+        var cls = (a.getAttribute('class') || '').toLowerCase();
+        if (epubType.indexOf('noteref') !== -1 || role === 'doc-noteref') return true;
+        if (cls.indexOf('footnote') !== -1 || cls.indexOf('noteref') !== -1 || cls.indexOf('endnote') !== -1) return true;
+        if (href.charAt(0) === '#') {
+            var id = href.substring(1);
+            if (/^(fn|note|ftn|en|endnote|ref)/.test(id)) return true;
+        }
+        if (a.closest && a.closest('sup')) return true;
+        return false;
+    }
+
+    document.addEventListener('click', function(e) {
+        // 1. Image tap -> full-screen pinch-to-zoom viewer
+        var img = e.target && e.target.closest ? e.target.closest('img') : null;
+        if (img && img.src) {
+            e.preventDefault();
+            e.stopPropagation();
+            PustakBridge.onImageClick(img.currentSrc || img.src, img.alt || '');
+            return;
+        }
+
+        // 2. Same-page footnote popup
+        var a = e.target && e.target.closest ? e.target.closest('a') : null;
+        if (a) {
+            var href = a.getAttribute('href') || '';
+            if (isFootnoteLink(a) && href.charAt(0) === '#') {
+                var targetId = decodeURIComponent(href.substring(1));
+                var el = document.getElementById(targetId) || document.querySelector('a[name="' + targetId + '"]');
+                if (el) {
+                    var noteText = (el.innerText || el.textContent || '').trim();
+                    if (noteText.length > 0) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        PustakBridge.onFootnote('Footnote ' + (a.innerText || '').trim(), noteText);
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
+        // 3. Normal page tap -> toggle reading chrome
+        var sel = window.getSelection();
+        if (sel && sel.toString().trim().length > 0) return;
+        PustakBridge.onTapPage();
+    });
+})();
+""".trimIndent()
 
 private fun injectBridgeAndCss(rawHtml: String, css: String): String {
     val headInjection = """
@@ -238,13 +695,19 @@ private fun buildReaderCss(
     settings: ReaderSettings,
     bgArgb: Int,
     textArgb: Int,
+    mutedArgb: Int,
     accentArgb: Int,
-    dividerArgb: Int
+    dividerArgb: Int,
+    surfaceArgb: Int,
+    isDark: Boolean
 ): String {
     val bgHex = colorToCssHex(bgArgb)
     val textHex = colorToCssHex(textArgb)
+    val mutedHex = colorToCssHex(mutedArgb)
     val accentHex = colorToCssHex(accentArgb)
     val dividerHex = colorToCssHex(dividerArgb)
+    val surfaceHex = colorToCssHex(surfaceArgb)
+    val zebraBg = if (isDark) "rgba(255,255,255,0.04)" else "rgba(0,0,0,0.03)"
     val fontStack = when (settings.fontFamily) {
         ReaderFontFamily.SERIF -> "Georgia, 'Noto Serif', serif"
         ReaderFontFamily.SANS -> "-apple-system, Roboto, 'Noto Sans', sans-serif"
@@ -262,54 +725,119 @@ private fun buildReaderCss(
             word-wrap: break-word;
             overflow-wrap: break-word;
         }
-        p, li, div, span {
+        p, li, dd, dt {
             color: $textHex !important;
             font-family: $fontStack !important;
             line-height: ${settings.lineSpacingMultiplier} !important;
+        }
+        [id], a[name] {
+            scroll-margin-top: 90px;
         }
         h1, h2, h3, h4, h5, h6 {
             color: $textHex !important;
             font-family: $fontStack !important;
             line-height: 1.3 !important;
-            margin-top: 1.1em;
+            margin-top: 1.2em;
             margin-bottom: 0.45em;
         }
         a {
             color: $accentHex !important;
             text-decoration: underline;
+            text-underline-offset: 2px;
         }
-        img, svg, figure {
+        sup a, a[role="doc-noteref"], a.noteref, a.footnote {
+            text-decoration: none !important;
+            font-size: 0.78em !important;
+            font-weight: 600;
+            padding: 1px 5px;
+            border-radius: 6px;
+            background: rgba(128,128,128,0.16);
+        }
+        img, svg {
             max-width: 100% !important;
             height: auto !important;
             display: block;
-            margin: 12px auto;
+            margin: 14px auto;
+            border-radius: 4px;
+            cursor: zoom-in;
+        }
+        figure {
+            max-width: 100% !important;
+            margin: 16px auto !important;
+            text-align: center;
+        }
+        figcaption {
+            color: $mutedHex !important;
+            font-size: 0.85em !important;
+            font-style: italic;
+            margin-top: 6px;
         }
         blockquote {
             border-left: 3px solid $accentHex;
-            margin: 12px 0;
-            padding: 4px 0 4px 14px;
+            margin: 14px 0;
+            padding: 6px 0 6px 14px;
+            color: $mutedHex !important;
             font-style: italic;
-            opacity: 0.9;
+        }
+        hr {
+            border: none;
+            border-top: 1px solid $dividerHex;
+            margin: 22px 0;
+        }
+        .pustak-table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            margin: 16px 0;
+            border: 1px solid $dividerHex;
+            border-radius: 8px;
+            -webkit-overflow-scrolling: touch;
         }
         table {
-            width: 100% !important;
+            width: 100%;
+            min-width: 240px;
             border-collapse: collapse;
-            margin: 14px 0;
-            display: block;
-            overflow-x: auto;
+            table-layout: auto;
+            font-size: 0.92em;
+        }
+        thead, th {
+            background-color: $surfaceHex !important;
+            color: $textHex !important;
+            font-weight: 700;
         }
         th, td {
-            border: 1px solid $dividerHex;
-            padding: 6px 10px;
+            border-bottom: 1px solid $dividerHex;
+            border-right: 1px solid $dividerHex;
+            padding: 8px 10px;
             text-align: left;
+            vertical-align: top;
+            color: $textHex !important;
         }
-        pre, code {
+        th:last-child, td:last-child {
+            border-right: none;
+        }
+        tr:nth-child(even) td {
+            background-color: $zebraBg;
+        }
+        tr:last-child td {
+            border-bottom: none;
+        }
+        pre, code, kbd {
             font-family: 'Roboto Mono', monospace !important;
-            font-size: 0.9em !important;
-            background: rgba(128,128,128,0.12);
+            font-size: 0.88em !important;
+            background: rgba(128,128,128,0.14);
             border-radius: 4px;
-            padding: 2px 4px;
+            padding: 1px 5px;
+        }
+        pre {
+            padding: 10px 12px;
             overflow-x: auto;
+            white-space: pre-wrap;
+        }
+        mark {
+            background: rgba(255, 224, 130, 0.55);
+            color: #1a1a1a;
+            border-radius: 3px;
+            padding: 0 2px;
         }
         ::selection {
             background: rgba(198, 107, 61, 0.35);

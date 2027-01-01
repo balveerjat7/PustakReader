@@ -78,6 +78,20 @@ jobs:
             echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
           fi
 
+      - name: Set App Version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ github.event.inputs.tag }}" && "${{ github.event.inputs.tag }}" != "latest" ]]; then
+            VER="${{ github.event.inputs.tag }}"
+            VER="${VER#v}"
+          else
+            VER="1.2.0-build.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "APP_VERSION_NAME=${VER}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "Version set to ${VER} (code ${GITHUB_RUN_NUMBER})"
+
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon
 
