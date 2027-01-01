@@ -102,4 +102,7 @@ dependencies {
 
     // PdfBox-Android for offline PDF text layer & exact word bounding-box extraction
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+
+    // Lightweight JVM Unit Tests
+    testImplementation("junit:junit:4.13.2")
 }

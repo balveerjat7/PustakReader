@@ -78,6 +78,9 @@ jobs:
             echo "KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
           fi
 
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --no-daemon
+
       - name: Build Signed Release APK
         run: gradle assembleRelease --no-daemon
 

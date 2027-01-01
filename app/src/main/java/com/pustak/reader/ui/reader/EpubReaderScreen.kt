@@ -737,7 +737,7 @@ private fun WordSelectableText(
     )
 }
 
-private fun extractWordRangeAtOffset(text: String, rawIndex: Int): IntRange? {
+internal fun extractWordRangeAtOffset(text: String, rawIndex: Int): IntRange? {
     if (text.isEmpty()) return null
     val index = rawIndex.coerceIn(0, text.lastIndex)
 
