@@ -96,7 +96,7 @@ fun EpubWebView(
         factory = { context ->
             WebView(context).apply {
                 setBackgroundColor(palette.background.toArgb())
-                settings.apply {
+                this.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     allowFileAccess = false
