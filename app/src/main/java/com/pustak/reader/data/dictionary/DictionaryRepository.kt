@@ -2,12 +2,19 @@ package com.pustak.reader.data.dictionary
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 data class DictionaryResult(
     val word: String,
@@ -299,6 +306,161 @@ class DictionaryRepository(private val context: Context) {
             null
         } finally {
             conn.disconnect()
+        }
+    }
+
+    private val onlineHindiCache = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var cacheLoaded = false
+    private val cacheLock = Any()
+
+    private val hintStopWords = setOf(
+        "about", "above", "after", "again", "against", "always", "another", "around",
+        "because", "before", "behind", "below", "between", "could", "during", "every",
+        "first", "found", "great", "having", "house", "inside", "little", "never",
+        "night", "other", "people", "place", "right", "should", "since", "small",
+        "something", "sound", "still", "their", "there", "these", "thing", "think",
+        "those", "through", "under", "until", "water", "where", "which", "while",
+        "without", "world", "would", "years", "young", "chapter", "story", "author",
+        "prologue", "epilogue", "pages", "going", "being", "doing", "asked", "looked",
+        "turned", "seemed", "stood", "pulled", "walked", "came", "went", "made", "said",
+        "told", "knew", "thought", "really", "didn", "wasn", "couldn", "wouldn", "shouldn",
+        "haven", "hadn", "aren", "isn", "don", "won", "that", "this", "with", "from", "have",
+        "were", "been", "into", "more", "some", "them", "then", "than", "when", "what", "will"
+    )
+
+    private fun cacheFile(): File = File(context.filesDir, "online_hindi_cache.json")
+
+    private fun ensureOnlineCacheLoaded() {
+        if (cacheLoaded) return
+        synchronized(cacheLock) {
+            if (cacheLoaded) return
+            runCatching {
+                val f = cacheFile()
+                if (f.exists()) {
+                    val obj = JSONObject(f.readText(Charsets.UTF_8))
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = obj.optString(k, "").trim()
+                        if (k.isNotBlank() && v.isNotBlank()) {
+                            onlineHindiCache[k.lowercase()] = v
+                        }
+                    }
+                }
+            }
+            cacheLoaded = true
+        }
+    }
+
+    private fun saveOnlineCache() {
+        synchronized(cacheLock) {
+            runCatching {
+                val obj = JSONObject()
+                onlineHindiCache.forEach { (k, v) ->
+                    obj.put(k, v)
+                }
+                cacheFile().writeText(obj.toString(), Charsets.UTF_8)
+            }
+        }
+    }
+
+    /**
+     * Instant (0 network) combined map of offline dictionary + previously cached online Hindi meanings.
+     */
+    suspend fun getCachedHindiMap(): Map<String, String> = withContext(Dispatchers.IO) {
+        val offline = ensureLoaded()
+        ensureOnlineCacheLoaded()
+        val combined = HashMap<String, String>(offline.size + onlineHindiCache.size)
+        offline.forEach { (k, v) ->
+            val shortHi = v.hindiMeaning.substringBefore('/').substringBefore(',').trim()
+            if (shortHi.isNotBlank()) combined[k.lowercase()] = shortHi
+        }
+        onlineHindiCache.forEach { (k, v) ->
+            if (!combined.containsKey(k)) combined[k] = v
+        }
+        combined
+    }
+
+    /**
+     * Extracts hard words from chapter text based on [minWordLength] (LearnerLevel),
+     * uses offline/cached meanings immediately, and fetches missing words online
+     * (persisted permanently to disk so future reads are instant & offline).
+     */
+    suspend fun extractAndFetchChapterHindiHints(
+        chapterText: String,
+        minWordLength: Int,
+        maxOnlineCalls: Int = 24
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        val combined = HashMap<String, String>(getCachedHindiMap())
+        val candidates = chapterText
+            .lowercase()
+            .split(Regex("[^a-z]+"))
+            .filter { it.length >= minWordLength && it !in hintStopWords }
+            .distinct()
+            .sortedByDescending { it.length }
+
+        val toFetch = candidates
+            .filter { !combined.containsKey(it) }
+            .take(maxOnlineCalls)
+
+        if (toFetch.isEmpty()) return@withContext combined
+
+        val semaphore = Semaphore(4)
+        var addedAny = false
+        coroutineScope {
+            toFetch.map { word ->
+                async {
+                    semaphore.withPermit {
+                        val res = translateInline(word, "hi", "Hindi")
+                        val raw = res.getOrNull()?.substringBefore('/')?.substringBefore(',')?.trim().orEmpty()
+                        if (raw.isNotBlank() && !raw.equals(word, ignoreCase = true) && raw.length <= 36) {
+                            onlineHindiCache[word] = raw
+                            synchronized(combined) { combined[word] = raw }
+                            addedAny = true
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        if (addedAny) saveOnlineCache()
+        combined
+    }
+
+    /**
+     * Builds Chapter Prep / Pre-Read Key Words for ANY novel using offline dictionary entries
+     * plus live online Hindi translations for hard words found in this chapter.
+     */
+    suspend fun buildOnlinePreReadKeywords(
+        chapterText: String,
+        minWordLength: Int,
+        limit: Int = 10
+    ): List<DictionaryResult> = withContext(Dispatchers.IO) {
+        val offline = ensureLoaded()
+        val hindiMap = extractAndFetchChapterHindiHints(
+            chapterText = chapterText,
+            minWordLength = minWordLength,
+            maxOnlineCalls = 18
+        )
+
+        val uniqueWords = chapterText
+            .lowercase()
+            .split(Regex("[^a-z]+"))
+            .filter { it.length >= minWordLength && it !in hintStopWords && hindiMap.containsKey(it) }
+            .distinct()
+            .sortedByDescending { it.length }
+            .take(limit)
+
+        uniqueWords.map { word ->
+            offline[word] ?: DictionaryResult(
+                word = word,
+                phonetic = "",
+                partOfSpeech = "",
+                definition = "Tap lookup or speaker icon to hear and explore this word.",
+                example = "",
+                hindiMeaning = hindiMap[word].orEmpty(),
+                sourceLabel = "Online Hindi"
+            )
         }
     }
 }

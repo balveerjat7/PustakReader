@@ -243,26 +243,66 @@ fun EpubReaderScreen(
             app.database.bookDao().updateDifficulty(book.id, chapterDifficulty)
         }
     }
-    val chapterRecap = remember(chapterPlainText, offlineDictMap) {
-        ChapterRecapHelper.buildRecap(chapterPlainText, offlineDictMap)
+    val minHintWordLength = when (settings.learnerLevel) {
+        LearnerLevel.BEGINNER -> 5
+        LearnerLevel.INTERMEDIATE -> 7
+        LearnerLevel.ADVANCED -> 9
     }
-    val chapterKeywords = remember(chapterPlainText, offlineDictMap) {
-        if (offlineDictMap.isEmpty()) emptyList()
+    var onlineHindiMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var onlineKeywords by remember(currentChapterIndex, settings.learnerLevel) {
+        mutableStateOf<List<DictionaryResult>>(emptyList())
+    }
+
+    LaunchedEffect(Unit) {
+        onlineHindiMap = app.dictionaryRepository.getCachedHindiMap()
+    }
+
+    LaunchedEffect(chapterPlainText, minHintWordLength, settings.inlineHindiHintsEnabled) {
+        if (chapterPlainText.length < 40) return@LaunchedEffect
+        val fetched = app.dictionaryRepository.extractAndFetchChapterHindiHints(
+            chapterText = chapterPlainText,
+            minWordLength = minHintWordLength,
+            maxOnlineCalls = if (settings.inlineHindiHintsEnabled) 26 else 14
+        )
+        onlineHindiMap = fetched
+        onlineKeywords = app.dictionaryRepository.buildOnlinePreReadKeywords(
+            chapterText = chapterPlainText,
+            minWordLength = minHintWordLength,
+            limit = 10
+        )
+    }
+
+    val enrichedDictMap = remember(offlineDictMap, onlineHindiMap) {
+        val merged = HashMap<String, DictionaryResult>(offlineDictMap.size + onlineHindiMap.size)
+        merged.putAll(offlineDictMap)
+        onlineHindiMap.forEach { (word, hindi) ->
+            if (!merged.containsKey(word)) {
+                merged[word] = DictionaryResult(
+                    word = word,
+                    definition = "Online Hindi translation",
+                    hindiMeaning = hindi,
+                    sourceLabel = "Online Hindi"
+                )
+            }
+        }
+        merged
+    }
+    val chapterRecap = remember(chapterPlainText, enrichedDictMap) {
+        ChapterRecapHelper.buildRecap(chapterPlainText, enrichedDictMap)
+    }
+    val chapterKeywords = remember(onlineKeywords, chapterPlainText, offlineDictMap) {
+        if (onlineKeywords.isNotEmpty()) onlineKeywords
+        else if (offlineDictMap.isEmpty()) emptyList()
         else EnglishHelper.extractPreReadKeywords(chapterPlainText, offlineDictMap, limit = 10)
     }
     val chapterSentences = remember(chapterPlainText) {
         EnglishHelper.splitIntoSentences(chapterPlainText)
     }
-    val hindiHintsJson = remember(offlineDictMap, settings.learnerLevel) {
-        val minLen = when (settings.learnerLevel) {
-            LearnerLevel.BEGINNER -> 5
-            LearnerLevel.INTERMEDIATE -> 7
-            LearnerLevel.ADVANCED -> 9
-        }
+    val hindiHintsJson = remember(onlineHindiMap, minHintWordLength) {
         val obj = JSONObject()
-        offlineDictMap.forEach { (key, result) ->
-            if (key.length >= minLen && result.hindiMeaning.isNotBlank()) {
-                val shortHindi = result.hindiMeaning.substringBefore('/').substringBefore(',').trim()
+        onlineHindiMap.forEach { (key, hindi) ->
+            if (key.length >= minHintWordLength && hindi.isNotBlank()) {
+                val shortHindi = hindi.substringBefore('/').substringBefore(',').trim()
                 if (shortHindi.isNotBlank()) obj.put(key.lowercase(), shortHindi)
             }
         }
