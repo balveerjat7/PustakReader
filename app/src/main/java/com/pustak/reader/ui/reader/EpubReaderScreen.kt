@@ -1486,7 +1486,7 @@ private fun ParagraphHindiBlock(
 }
 
 @Composable
-private fun WordSelectableText(
+internal fun WordSelectableText(
     text: String,
     color: Color,
     selectionColor: Color,

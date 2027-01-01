@@ -378,7 +378,9 @@ object EnglishHelper {
         "anything", "nothing", "nobody", "someone", "everyone", "anyone", "tomorrow",
         "yesterday", "tonight", "today", "evening", "morning", "night", "minute", "minutes",
         "hour", "hours", "week", "weeks", "month", "months", "year", "years", "home",
-        "house", "room", "door", "window", "street", "road", "alley", "city", "town"
+        "house", "room", "door", "window", "street", "road", "alley", "city", "town",
+        "coast", "dangerous", "communication", "messed", "worn", "split", "warehouse",
+        "concrete", "cracked", "ribs"
     )
 
     // Genuine literary / advanced words (CEFR C1-C2 / challenging novel vocabulary),

@@ -1301,22 +1301,23 @@ private fun buildReaderCss(
             text-underline-offset: 3px;
         }
         .pustak-hindi-gloss {
-            display: inline-block;
+            display: inline !important;
             text-indent: 0 !important;
-            text-align: center !important;
             letter-spacing: 0 !important;
             word-spacing: 0 !important;
-            white-space: nowrap;
+            white-space: nowrap !important;
             font-size: 0.68em !important;
-            line-height: 1.2 !important;
+            line-height: 1.15 !important;
             font-weight: 600;
             font-style: normal !important;
             color: $accentHex;
-            background: rgba(128,128,128,0.12);
-            border-radius: 5px;
-            padding: 1px 5px;
-            margin: 0 2px;
-            vertical-align: middle;
+            background: rgba(128,128,128,0.14);
+            border-radius: 4px;
+            padding: 1px 4px !important;
+            margin: 0 2px !important;
+            vertical-align: baseline;
+            box-decoration-break: clone;
+            -webkit-box-decoration-break: clone;
             cursor: pointer;
             transition: color 0.16s ease, text-shadow 0.16s ease, background 0.16s ease;
         }
