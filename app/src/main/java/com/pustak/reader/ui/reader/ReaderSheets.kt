@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
@@ -85,6 +86,7 @@ import com.pustak.reader.data.dictionary.SUPPORTED_TRANSLATION_LANGUAGES
 import com.pustak.reader.data.dictionary.WikipediaResult
 import com.pustak.reader.data.local.BookmarkEntity
 import com.pustak.reader.data.local.HighlightEntity
+import com.pustak.reader.data.prefs.CustomExternalDict
 import com.pustak.reader.data.prefs.ReaderFontFamily
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.data.prefs.ReaderThemeMode
@@ -492,14 +494,25 @@ fun WordActionSheet(
     dictionaryRepository: DictionaryRepository,
     targetLanguageCode: String,
     targetLanguageName: String,
+    savedExternalDicts: List<CustomExternalDict> = emptyList(),
+    defaultExternalDictId: String = "",
     showHighlightTab: Boolean = true,
     onLanguageSelected: (String, String) -> Unit,
     onSaveVocabulary: (DictionaryResult) -> Unit,
     onSaveHighlight: ((text: String, colorHex: String, note: String) -> Unit)? = null,
+    onAddExternalDict: (CustomExternalDict, Boolean) -> Unit = { _, _ -> },
+    onRemoveExternalDict: (String) -> Unit = {},
+    onSetDefaultExternalDict: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var showManageExternalDicts by remember { mutableStateOf(false) }
+    val defaultExternalDict = remember(savedExternalDicts, defaultExternalDictId) {
+        savedExternalDicts.firstOrNull { it.id == defaultExternalDictId }
+            ?: savedExternalDicts.firstOrNull()
+    }
 
     val cleanedInitialWord = remember(initialWord) {
         dictionaryRepository.cleanQuery(initialWord)
@@ -805,39 +818,55 @@ fun WordActionSheet(
 
                         Button(
                             onClick = {
-                                ExternalDictionaryLauncher.openExternalDictionary(context, lookupWord)
+                                val def = defaultExternalDict
+                                if (def != null) {
+                                    ExternalDictionaryLauncher.launchCustomDictionary(context, def, lookupWord)
+                                } else {
+                                    ExternalDictionaryLauncher.openExternalDictionary(context, lookupWord)
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("External Dict", maxLines = 1)
+                            Text(
+                                text = defaultExternalDict?.label ?: "External Dict",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
-                    if (externalApps.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Installed Dictionary Apps:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            externalApps.forEach { app ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        ExternalDictionaryLauncher.launchExternalApp(context, app, lookupWord)
-                                    },
-                                    label = { Text(app.label) }
-                                )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Your External Dictionaries:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showManageExternalDicts = true },
+                            label = { Text("+ Add App") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
+                        )
+                        savedExternalDicts.forEach { dict ->
+                            val isDef = dict.id == defaultExternalDict?.id
+                            FilterChip(
+                                selected = isDef,
+                                onClick = {
+                                    ExternalDictionaryLauncher.launchCustomDictionary(context, dict, lookupWord)
+                                },
+                                label = { Text(dict.label) }
+                            )
                         }
                     }
                 }
@@ -1170,5 +1199,16 @@ fun WordActionSheet(
                 }
             }
         }
+    }
+
+    if (showManageExternalDicts) {
+        ManageExternalDictionariesDialog(
+            savedDictionaries = savedExternalDicts,
+            defaultDictId = defaultExternalDictId,
+            onAddDictionary = onAddExternalDict,
+            onRemoveDictionary = onRemoveExternalDict,
+            onSetDefault = onSetDefaultExternalDict,
+            onDismiss = { showManageExternalDicts = false }
+        )
     }
 }

@@ -539,6 +539,8 @@ fun EpubReaderScreen(
             dictionaryRepository = app.dictionaryRepository,
             targetLanguageCode = settings.targetLanguageCode,
             targetLanguageName = settings.targetLanguageName,
+            savedExternalDicts = settings.externalDictionaries,
+            defaultExternalDictId = settings.defaultExternalDictId,
             showHighlightTab = text.isNotBlank(),
             onLanguageSelected = { code, name ->
                 scope.launch { app.preferences.setTargetLanguage(code, name) }
@@ -571,6 +573,15 @@ fun EpubReaderScreen(
                     )
                     Toast.makeText(context, "Highlight saved", Toast.LENGTH_SHORT).show()
                 }
+            },
+            onAddExternalDict = { dict, setAsDefault ->
+                scope.launch { app.preferences.addExternalDictionary(dict, setAsDefault) }
+            },
+            onRemoveExternalDict = { id ->
+                scope.launch { app.preferences.removeExternalDictionary(id) }
+            },
+            onSetDefaultExternalDict = { id ->
+                scope.launch { app.preferences.setDefaultExternalDictionary(id) }
             },
             onDismiss = {
                 actionTargetText = null

@@ -6,12 +6,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
+import com.pustak.reader.data.prefs.CustomExternalDict
+import com.pustak.reader.data.prefs.ExternalDictActionType
 import java.net.URLEncoder
 
 data class ExternalAppOption(
     val label: String,
     val packageName: String,
-    val action: String
+    val actionType: ExternalDictActionType
 )
 
 object ExternalDictionaryLauncher {
@@ -21,64 +23,149 @@ object ExternalDictionaryLauncher {
     private const val EXTRA_COLORDICT_FULLSCREEN = "EXTRA_FULLSCREEN"
 
     /**
-     * Queries installed external dictionary and text-processing apps
-     * (GoldenDict, ColorDict, QuickDic, WordWeb, Google Translate, etc.).
+     * Built-in quick presets for popular dictionaries (OALD, Cambridge, Merriam-Webster, Wiktionary)
+     * so users can add them with a single tap even if the Android app uses a custom package name.
+     */
+    val quickPresets: List<CustomExternalDict> = listOf(
+        CustomExternalDict(
+            id = "preset_oald_web",
+            label = "OALD (Oxford Web)",
+            actionType = ExternalDictActionType.URL,
+            urlTemplate = "https://www.oxfordlearnersdictionaries.com/definition/english/{word}"
+        ),
+        CustomExternalDict(
+            id = "preset_oald_app",
+            label = "OALD App",
+            packageName = "com.oup.elt.oald10_gp",
+            actionType = ExternalDictActionType.PROCESS_TEXT
+        ),
+        CustomExternalDict(
+            id = "preset_cambridge_web",
+            label = "Cambridge Dictionary",
+            actionType = ExternalDictActionType.URL,
+            urlTemplate = "https://dictionary.cambridge.org/dictionary/english/{word}"
+        ),
+        CustomExternalDict(
+            id = "preset_mw_web",
+            label = "Merriam-Webster",
+            actionType = ExternalDictActionType.URL,
+            urlTemplate = "https://www.merriam-webster.com/dictionary/{word}"
+        )
+    )
+
+    /**
+     * Queries installed apps supporting ColorDict/GoldenDict, PROCESS_TEXT, ACTION_SEARCH,
+     * or ACTION_SEND (text/plain) so the user can add ANY dictionary app they have installed.
      */
     fun getInstalledDictionaryApps(context: Context): List<ExternalAppOption> {
         val pm = context.packageManager
         val results = mutableListOf<ExternalAppOption>()
         val seenPackages = mutableSetOf<String>()
 
-        val colorDictIntent = Intent(ACTION_COLORDICT_SEARCH)
-        pm.queryIntentActivities(colorDictIntent, PackageManager.MATCH_DEFAULT_ONLY).forEach { info ->
-            val pkg = info.activityInfo.packageName
-            if (pkg != context.packageName && seenPackages.add(pkg)) {
-                results.add(
-                    ExternalAppOption(
-                        label = info.loadLabel(pm).toString(),
-                        packageName = pkg,
-                        action = ACTION_COLORDICT_SEARCH
+        fun scanIntent(intent: Intent, actionType: ExternalDictActionType) {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).forEach { info ->
+                val pkg = info.activityInfo.packageName
+                if (pkg != context.packageName && seenPackages.add(pkg)) {
+                    results.add(
+                        ExternalAppOption(
+                            label = info.loadLabel(pm).toString(),
+                            packageName = pkg,
+                            actionType = actionType
+                        )
                     )
-                )
+                }
             }
         }
 
-        val processTextIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
-            type = "text/plain"
-        }
-        pm.queryIntentActivities(processTextIntent, PackageManager.MATCH_DEFAULT_ONLY).forEach { info ->
-            val pkg = info.activityInfo.packageName
-            if (pkg != context.packageName && seenPackages.add(pkg)) {
-                results.add(
-                    ExternalAppOption(
-                        label = info.loadLabel(pm).toString(),
-                        packageName = pkg,
-                        action = Intent.ACTION_PROCESS_TEXT
-                    )
-                )
-            }
-        }
+        scanIntent(Intent(ACTION_COLORDICT_SEARCH), ExternalDictActionType.COLORDICT)
+        scanIntent(Intent(Intent.ACTION_PROCESS_TEXT).apply { type = "text/plain" }, ExternalDictActionType.PROCESS_TEXT)
+        scanIntent(Intent(Intent.ACTION_SEARCH), ExternalDictActionType.SEARCH)
+        scanIntent(Intent(Intent.ACTION_SEND).apply { type = "text/plain" }, ExternalDictActionType.SEND)
 
-        return results
+        return results.sortedBy { it.label.lowercase() }
     }
 
-    fun launchExternalApp(context: Context, option: ExternalAppOption, word: String) {
+    /**
+     * Launches a user-added external dictionary app directly with the word.
+     * If the saved intent type fails for that package, automatically tries alternate
+     * text-lookup intent types so apps like OALD work out of the box.
+     */
+    fun launchCustomDictionary(context: Context, dict: CustomExternalDict, word: String): Boolean {
         val query = word.trim()
-        if (query.isEmpty()) return
-        val intent = when (option.action) {
-            ACTION_COLORDICT_SEARCH -> Intent(ACTION_COLORDICT_SEARCH).apply {
-                setPackage(option.packageName)
+        if (query.isEmpty()) return false
+
+        if (dict.actionType == ExternalDictActionType.URL) {
+            val template = dict.urlTemplate.ifBlank { "https://en.wiktionary.org/wiki/{word}" }
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val finalUrl = if (template.contains("{word}")) {
+                template.replace("{word}", encoded)
+            } else {
+                "$template$encoded"
+            }
+            return startSafely(
+                context,
+                Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)),
+                "Could not open ${dict.label}"
+            )
+        }
+
+        if (dict.packageName.isBlank()) {
+            openExternalDictionary(context, query)
+            return true
+        }
+
+        // Try preferred action first, then fallback actions for the same package
+        val attemptOrder = listOf(
+            dict.actionType,
+            ExternalDictActionType.PROCESS_TEXT,
+            ExternalDictActionType.COLORDICT,
+            ExternalDictActionType.SEARCH,
+            ExternalDictActionType.SEND
+        ).distinct()
+
+        for (actionType in attemptOrder) {
+            val intent = buildPackageIntent(dict.packageName, actionType, query) ?: continue
+            if (startSafely(context, intent, "")) {
+                return true
+            }
+        }
+
+        Toast.makeText(
+            context,
+            "${dict.label} (${dict.packageName}) not found or does not accept text lookup.",
+            Toast.LENGTH_LONG
+        ).show()
+        return false
+    }
+
+    private fun buildPackageIntent(
+        packageName: String,
+        actionType: ExternalDictActionType,
+        query: String
+    ): Intent? {
+        return when (actionType) {
+            ExternalDictActionType.COLORDICT -> Intent(ACTION_COLORDICT_SEARCH).apply {
+                setPackage(packageName)
                 putExtra(EXTRA_COLORDICT_QUERY, query)
                 putExtra(EXTRA_COLORDICT_FULLSCREEN, false)
             }
-            else -> Intent(Intent.ACTION_PROCESS_TEXT).apply {
-                setPackage(option.packageName)
+            ExternalDictActionType.PROCESS_TEXT -> Intent(Intent.ACTION_PROCESS_TEXT).apply {
+                setPackage(packageName)
                 type = "text/plain"
                 putExtra(Intent.EXTRA_PROCESS_TEXT, query)
                 putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
             }
+            ExternalDictActionType.SEARCH -> Intent(Intent.ACTION_SEARCH).apply {
+                setPackage(packageName)
+                putExtra(SearchManager.QUERY, query)
+            }
+            ExternalDictActionType.SEND -> Intent(Intent.ACTION_SEND).apply {
+                setPackage(packageName)
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, query)
+            }
+            ExternalDictActionType.URL -> null
         }
-        startSafely(context, intent, "Could not open ${option.label}")
     }
 
     /**
@@ -101,7 +188,7 @@ object ExternalDictionaryLauncher {
             return
         }
 
-        // 2. Try Android PROCESS_TEXT chooser (QuickDic, WordWeb, Google Translate, etc.)
+        // 2. Try Android PROCESS_TEXT chooser (QuickDic, WordWeb, OALD, Google Translate, etc.)
         val processText = Intent(Intent.ACTION_PROCESS_TEXT).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_PROCESS_TEXT, query)
@@ -122,7 +209,7 @@ object ExternalDictionaryLauncher {
             val searchIntent = Intent(Intent.ACTION_WEB_SEARCH).apply {
                 putExtra(SearchManager.QUERY, "define $query")
             }
-            startSafely(context, searchIntent, "Install GoldenDict, ColorDict, or QuickDic for external lookups.")
+            startSafely(context, searchIntent, "Install GoldenDict, ColorDict, OALD, or QuickDic for external lookups.")
         }
     }
 
@@ -135,7 +222,6 @@ object ExternalDictionaryLauncher {
 
         val pm = context.packageManager
 
-        // 1. Direct Google Translate intent if installed
         val gTranslate = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             setPackage("com.google.android.apps.translate")
@@ -146,7 +232,6 @@ object ExternalDictionaryLauncher {
             return
         }
 
-        // 2. Generic Android ACTION_TRANSLATE
         val translateIntent = Intent(Intent.ACTION_TRANSLATE).apply {
             putExtra(Intent.EXTRA_TEXT, query)
         }
@@ -155,7 +240,6 @@ object ExternalDictionaryLauncher {
             return
         }
 
-        // 3. Web Google Translate fallback
         val encoded = URLEncoder.encode(query, "UTF-8")
         val webTranslate = Intent(
             Intent.ACTION_VIEW,

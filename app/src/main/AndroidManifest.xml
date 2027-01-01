@@ -29,6 +29,13 @@
         <package android:name="de.reimardoeffinger.quickdic" />
         <package android:name="com.wordwebsoftware.android.wordweb" />
         <package android:name="livio.pack.lang.en_US" />
+        <package android:name="com.oup.elt.oald10_gp" />
+        <package android:name="com.oup.elt.oald9" />
+        <package android:name="com.oup.elt.oald8" />
+        <package android:name="com.merriamwebster" />
+        <package android:name="com.dictionary" />
+        <package android:name="com.mobisystems.msdict.embedded.wireless.oxford.dictionaryofenglish" />
+        <package android:name="com.cambridge.ldoce" />
     </queries>
 
     <application
