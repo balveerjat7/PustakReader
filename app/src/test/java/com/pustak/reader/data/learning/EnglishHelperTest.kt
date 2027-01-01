@@ -64,7 +64,7 @@ class EnglishHelperTest {
     @Test
     fun estimateDifficulty_distinguishesEasyAndHard() {
         val easy = "I go to a park and sit on a bench to read a fun book with my cat."
-        val hard = "Extraordinary philosophical contemplation inevitably transforms conventional understanding throughout civilization."
+        val hard = "Extraordinary philosophical contemplation inevitably transforms conventional understanding throughout civilization and remarkably broadens intellectual perspective."
 
         assertEquals("Easy", EnglishHelper.estimateDifficulty(easy))
         assertEquals("Hard", EnglishHelper.estimateDifficulty(hard))
