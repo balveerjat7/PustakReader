@@ -1,6 +1,8 @@
 package com.pustak.reader.ui.reader
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -498,7 +500,7 @@ fun EpubReaderScreen(
                             if (settings.paragraphHindiEnabled && block.text.length >= 12) {
                                 LaunchedEffect(block.index, settings.paragraphHindiEnabled) {
                                     if (!paragraphHindiCache.containsKey(block.index)) {
-                                        val res = app.dictionaryRepository.translateOnline(
+                                        val res = app.dictionaryRepository.translateInline(
                                             text = block.text.take(450),
                                             targetLangCode = "hi",
                                             targetLangName = "Hindi"

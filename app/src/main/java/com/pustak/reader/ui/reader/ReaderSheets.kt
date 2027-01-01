@@ -113,8 +113,13 @@ fun ReaderSettingsSheet(
     onBionicReadingChange: ((Boolean) -> Unit)? = null,
     onReadingRulerChange: ((Boolean) -> Unit)? = null,
     onInlineHindiHintsChange: ((Boolean) -> Unit)? = null,
+    onTapToRevealChange: ((Boolean) -> Unit)? = null,
+    onParagraphHindiChange: ((Boolean) -> Unit)? = null,
+    onSavedWordsUnderlineChange: ((Boolean) -> Unit)? = null,
     onLearnerLevelChange: ((LearnerLevel) -> Unit)? = null,
-    onVolumeTurnPageChange: ((Boolean) -> Unit)? = null
+    onVolumeTurnPageChange: ((Boolean) -> Unit)? = null,
+    onPickCustomFont: (() -> Unit)? = null,
+    onClearCustomFont: (() -> Unit)? = null
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
