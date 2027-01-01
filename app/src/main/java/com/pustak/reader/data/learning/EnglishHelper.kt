@@ -262,7 +262,7 @@ object EnglishHelper {
         "night", "other", "people", "place", "right", "should", "since", "small",
         "something", "sound", "still", "their", "there", "these", "thing", "think",
         "those", "through", "under", "until", "water", "where", "which", "while",
-        "without", "world", "would", "years", "young"
+        "without", "world", "would", "years", "young", "chapter", "story", "author", "prologue", "epilogue", "pages"
     )
 
     /**

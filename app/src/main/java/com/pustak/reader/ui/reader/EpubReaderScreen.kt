@@ -582,8 +582,17 @@ fun EpubReaderScreen(
                     .fillMaxWidth()
                     .height(68.dp)
                     .align(Alignment.Center)
-                    .background(palette.accent.copy(alpha = if (palette.isDark) 0.14f else 0.11f))
-            )
+                    .background(palette.accent.copy(alpha = if (palette.isDark) 0.10f else 0.08f))
+            ) {
+                HorizontalDivider(
+                    color = palette.accent.copy(alpha = 0.25f),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+                HorizontalDivider(
+                    color = palette.accent.copy(alpha = 0.25f),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
 
         // Top Floating Reader Toolbar
@@ -594,7 +603,7 @@ fun EpubReaderScreen(
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Surface(
-                color = palette.surface.copy(alpha = 0.96f),
+                color = palette.surface,
                 shadowElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -845,7 +854,7 @@ fun EpubReaderScreen(
                 exit = fadeOut() + slideOutVertically { it }
             ) {
                 Surface(
-                    color = palette.surface.copy(alpha = 0.96f),
+                    color = palette.surface,
                     shadowElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {

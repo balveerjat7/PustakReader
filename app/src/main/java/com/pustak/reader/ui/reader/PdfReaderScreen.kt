@@ -484,7 +484,7 @@ fun PdfReaderScreen(
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Surface(
-                color = palette.surface.copy(alpha = 0.96f),
+                color = palette.surface,
                 shadowElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {

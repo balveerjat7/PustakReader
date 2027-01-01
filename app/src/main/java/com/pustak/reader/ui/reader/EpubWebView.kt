@@ -307,6 +307,17 @@ fun EpubWebView(
                             if (reqUrl.host != VIRTUAL_HOST) return super.shouldInterceptRequest(view, request)
                             val zip = zipFile ?: return null
                             val rawPath = Uri.decode(reqUrl.path?.removePrefix("/").orEmpty())
+                            if (rawPath == "__pustak_custom_font__" && latestSettings.customFontPath.isNotBlank()) {
+                                val fontFile = File(latestSettings.customFontPath)
+                                if (fontFile.exists()) {
+                                    val fontMime = guessMimeType(fontFile.name)
+                                    val fontBytes = runCatching { fontFile.readBytes() }.getOrNull()
+                                    if (fontBytes != null) {
+                                        return WebResourceResponse(fontMime, null, ByteArrayInputStream(fontBytes))
+                                    }
+                                }
+                                return null
+                            }
                             val entry = findEntry(zip, rawPath) ?: return null
 
                             val mimeType = guessMimeType(entry.name)
@@ -852,7 +863,7 @@ private val INJECTED_INTERACTION_JS = """
                     p.setAttribute('data-pustak-orig', p.innerHTML);
                 }
                 var text = textNode.nodeValue;
-                var parts = text.split(/(\s+)/);
+                var parts = text.split(/([A-Za-z]+)/);
                 var frag = document.createDocumentFragment();
                 var changed = false;
 
