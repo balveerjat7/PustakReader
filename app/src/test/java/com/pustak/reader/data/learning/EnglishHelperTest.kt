@@ -62,9 +62,25 @@ class EnglishHelperTest {
     }
 
     @Test
+    fun wordLevel_ignoresRawLength() {
+        // Long everyday words must still be EASY
+        assertEquals(EnglishHelper.WordLevel.EASY, EnglishHelper.wordLevel("something"))
+        assertEquals(EnglishHelper.WordLevel.EASY, EnglishHelper.wordLevel("afternoon"))
+        assertEquals(EnglishHelper.WordLevel.EASY, EnglishHelper.wordLevel("understand"))
+        assertEquals(false, EnglishHelper.shouldShowHintForLevel("something", "BEGINNER"))
+
+        // Short literary/hard words must still be HARD
+        assertEquals(EnglishHelper.WordLevel.HARD, EnglishHelper.wordLevel("grim"))
+        assertEquals(EnglishHelper.WordLevel.HARD, EnglishHelper.wordLevel("wry"))
+        assertEquals(EnglishHelper.WordLevel.HARD, EnglishHelper.wordLevel("aloof"))
+        assertEquals(true, EnglishHelper.shouldShowHintForLevel("grim", "INTERMEDIATE"))
+        assertEquals(true, EnglishHelper.shouldShowHintForLevel("wry", "ADVANCED"))
+    }
+
+    @Test
     fun estimateDifficulty_distinguishesEasyAndHard() {
-        val easy = "I go to a park and sit on a bench to read a fun book with my cat."
-        val hard = "Extraordinary philosophical contemplation inevitably transforms conventional understanding throughout civilization and remarkably broadens intellectual perspective."
+        val easy = "Yesterday afternoon everything looked different because everyone remembered our wonderful breakfast together in the kitchen."
+        val hard = "The austere stranger wore a grim expression, giving a curt, aloof reply that carried ominous apprehension and furtive malice."
 
         assertEquals("Easy", EnglishHelper.estimateDifficulty(easy))
         assertEquals("Hard", EnglishHelper.estimateDifficulty(hard))

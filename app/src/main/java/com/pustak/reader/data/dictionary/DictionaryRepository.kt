@@ -383,22 +383,29 @@ class DictionaryRepository(private val context: Context) {
     }
 
     /**
-     * Extracts hard words from chapter text based on [minWordLength] (LearnerLevel),
-     * uses offline/cached meanings immediately, and fetches missing words online
-     * (persisted permanently to disk so future reads are instant & offline).
+     * Extracts genuinely hard words from chapter text based on [learnerLevelName]
+     * (real vocabulary difficulty — NOT raw character count!), uses offline/cached
+     * meanings immediately, and fetches missing words online (persisted to disk).
      */
     suspend fun extractAndFetchChapterHindiHints(
         chapterText: String,
-        minWordLength: Int,
+        learnerLevelName: String,
         maxOnlineCalls: Int = 24
     ): Map<String, String> = withContext(Dispatchers.IO) {
         val combined = HashMap<String, String>(getCachedHindiMap())
         val candidates = chapterText
             .lowercase()
             .split(Regex("[^a-z]+"))
-            .filter { it.length >= minWordLength && it !in hintStopWords }
+            .filter {
+                it.length >= 3 &&
+                    it !in hintStopWords &&
+                    com.pustak.reader.data.learning.EnglishHelper.shouldShowHintForLevel(it, learnerLevelName)
+            }
             .distinct()
-            .sortedByDescending { it.length }
+            .sortedByDescending {
+                com.pustak.reader.data.learning.EnglishHelper.wordLevel(it) ==
+                    com.pustak.reader.data.learning.EnglishHelper.WordLevel.HARD
+            }
 
         val toFetch = candidates
             .filter { !combined.containsKey(it) }
@@ -428,27 +435,35 @@ class DictionaryRepository(private val context: Context) {
     }
 
     /**
-     * Builds Chapter Prep / Pre-Read Key Words for ANY novel using offline dictionary entries
-     * plus live online Hindi translations for hard words found in this chapter.
+     * Builds Chapter Prep / Pre-Read Key Words for ANY novel using real vocabulary difficulty
+     * (never showing easy words like "something" or "afternoon"), enriched with live online Hindi.
      */
     suspend fun buildOnlinePreReadKeywords(
         chapterText: String,
-        minWordLength: Int,
+        learnerLevelName: String,
         limit: Int = 10
     ): List<DictionaryResult> = withContext(Dispatchers.IO) {
         val offline = ensureLoaded()
         val hindiMap = extractAndFetchChapterHindiHints(
             chapterText = chapterText,
-            minWordLength = minWordLength,
+            learnerLevelName = learnerLevelName,
             maxOnlineCalls = 18
         )
 
         val uniqueWords = chapterText
             .lowercase()
             .split(Regex("[^a-z]+"))
-            .filter { it.length >= minWordLength && it !in hintStopWords && hindiMap.containsKey(it) }
+            .filter {
+                it.length >= 3 &&
+                    it !in hintStopWords &&
+                    com.pustak.reader.data.learning.EnglishHelper.shouldShowHintForLevel(it, learnerLevelName) &&
+                    hindiMap.containsKey(it)
+            }
             .distinct()
-            .sortedByDescending { it.length }
+            .sortedByDescending {
+                com.pustak.reader.data.learning.EnglishHelper.wordLevel(it) ==
+                    com.pustak.reader.data.learning.EnglishHelper.WordLevel.HARD
+            }
             .take(limit)
 
         uniqueWords.map { word ->

@@ -757,20 +757,16 @@ fun PdfReaderScreen(
 
     if (showKeywordsSheet) {
         val kwText = currentPageWords.joinToString(" ") { it.text }
-        val minLen = when (settings.learnerLevel) {
-            com.pustak.reader.data.prefs.LearnerLevel.BEGINNER -> 5
-            com.pustak.reader.data.prefs.LearnerLevel.INTERMEDIATE -> 7
-            com.pustak.reader.data.prefs.LearnerLevel.ADVANCED -> 9
-        }
-        var pdfOnlineKeywords by remember(currentPageIndex, settings.learnerLevel) {
+        val levelName = settings.learnerLevel.name
+        var pdfOnlineKeywords by remember(currentPageIndex, levelName) {
             mutableStateOf<List<DictionaryResult>>(
                 if (offlineDictMap.isEmpty()) emptyList()
                 else EnglishHelper.extractPreReadKeywords(kwText, offlineDictMap, 10)
             )
         }
-        LaunchedEffect(kwText, minLen) {
+        LaunchedEffect(kwText, levelName) {
             if (kwText.length >= 20) {
-                val fetched = app.dictionaryRepository.buildOnlinePreReadKeywords(kwText, minLen, limit = 10)
+                val fetched = app.dictionaryRepository.buildOnlinePreReadKeywords(kwText, levelName, limit = 10)
                 if (fetched.isNotEmpty()) pdfOnlineKeywords = fetched
             }
         }

@@ -243,13 +243,9 @@ fun EpubReaderScreen(
             app.database.bookDao().updateDifficulty(book.id, chapterDifficulty)
         }
     }
-    val minHintWordLength = when (settings.learnerLevel) {
-        LearnerLevel.BEGINNER -> 5
-        LearnerLevel.INTERMEDIATE -> 7
-        LearnerLevel.ADVANCED -> 9
-    }
+    val learnerLevelName = settings.learnerLevel.name
     var onlineHindiMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var onlineKeywords by remember(currentChapterIndex, settings.learnerLevel) {
+    var onlineKeywords by remember(currentChapterIndex, learnerLevelName) {
         mutableStateOf<List<DictionaryResult>>(emptyList())
     }
 
@@ -257,17 +253,17 @@ fun EpubReaderScreen(
         onlineHindiMap = app.dictionaryRepository.getCachedHindiMap()
     }
 
-    LaunchedEffect(chapterPlainText, minHintWordLength, settings.inlineHindiHintsEnabled) {
+    LaunchedEffect(chapterPlainText, learnerLevelName, settings.inlineHindiHintsEnabled) {
         if (chapterPlainText.length < 40) return@LaunchedEffect
         val fetched = app.dictionaryRepository.extractAndFetchChapterHindiHints(
             chapterText = chapterPlainText,
-            minWordLength = minHintWordLength,
+            learnerLevelName = learnerLevelName,
             maxOnlineCalls = if (settings.inlineHindiHintsEnabled) 26 else 14
         )
         onlineHindiMap = fetched
         onlineKeywords = app.dictionaryRepository.buildOnlinePreReadKeywords(
             chapterText = chapterPlainText,
-            minWordLength = minHintWordLength,
+            learnerLevelName = learnerLevelName,
             limit = 10
         )
     }
@@ -298,10 +294,10 @@ fun EpubReaderScreen(
     val chapterSentences = remember(chapterPlainText) {
         EnglishHelper.splitIntoSentences(chapterPlainText)
     }
-    val hindiHintsJson = remember(onlineHindiMap, minHintWordLength) {
+    val hindiHintsJson = remember(onlineHindiMap, learnerLevelName) {
         val obj = JSONObject()
         onlineHindiMap.forEach { (key, hindi) ->
-            if (key.length >= minHintWordLength && hindi.isNotBlank()) {
+            if (hindi.isNotBlank() && EnglishHelper.shouldShowHintForLevel(key, learnerLevelName)) {
                 val shortHindi = hindi.substringBefore('/').substringBefore(',').trim()
                 if (shortHindi.isNotBlank()) obj.put(key.lowercase(), shortHindi)
             }

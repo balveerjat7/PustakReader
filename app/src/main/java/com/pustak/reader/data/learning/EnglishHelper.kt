@@ -237,37 +237,221 @@ object EnglishHelper {
         }
     }
 
+    enum class WordLevel { EASY, MEDIUM, HARD }
+
+    // Core high-frequency everyday English words (CEFR A1-A2).
+    // Even long ones like "something", "afternoon", "understand" are EASY and should NOT be hinted.
+    private val easyWords = setOf(
+        "about", "above", "across", "actually", "after", "afternoon", "again", "against",
+        "almost", "alone", "along", "already", "also", "although", "always", "among",
+        "animal", "another", "answer", "answered", "anyone", "anything", "anywhere", "apple",
+        "april", "around", "asked", "august", "autumn", "away", "baby", "back", "bad",
+        "ball", "bank", "bath", "bathroom", "beautiful", "became", "because", "become",
+        "bedroom", "been", "before", "began", "begin", "behind", "believe", "believed",
+        "below", "beside", "best", "better", "between", "bigger", "biggest", "billion",
+        "bird", "black", "blue", "board", "boat", "body", "book", "books", "born", "both",
+        "bottle", "bought", "boys", "bread", "break", "breakfast", "bridge", "bright",
+        "bring", "brother", "brought", "brown", "build", "building", "built", "busy",
+        "butter", "call", "called", "calling", "came", "camera", "care", "careful",
+        "carefully", "carry", "carrying", "case", "castle", "catch", "center", "centre",
+        "chair", "chance", "change", "changed", "chapter", "cheap", "check", "chicken",
+        "child", "children", "church", "city", "class", "clean", "clear", "clearly",
+        "close", "closed", "closer", "clothes", "cloud", "club", "coat", "coffee", "cold",
+        "color", "colour", "come", "comes", "coming", "common", "company", "computer",
+        "cook", "cool", "copy", "corner", "cost", "could", "couldn", "count", "country",
+        "course", "cover", "covered", "cross", "crying", "dark", "date", "daughter",
+        "days", "dead", "deal", "dear", "december", "decide", "decided", "deep", "deeply",
+        "desk", "didn", "different", "dinner", "direction", "dirty", "distance", "doctor",
+        "does", "doesn", "doing", "done", "door", "doors", "down", "draw", "dream",
+        "dress", "drink", "drinking", "drive", "driver", "driving", "drop", "dropped",
+        "drove", "during", "each", "early", "earlier", "ears", "earth", "east", "easy",
+        "eating", "eight", "either", "eleven", "else", "empty", "english", "enjoy",
+        "enough", "enter", "entered", "evening", "ever", "every", "everyone", "everything",
+        "example", "face", "fact", "fall", "falling", "family", "farm", "fast", "father",
+        "february", "feel", "feeling", "feels", "feet", "fell", "felt", "fifth", "fifty",
+        "fight", "fill", "final", "finally", "find", "finding", "fine", "finger", "finish",
+        "finished", "fire", "first", "fish", "five", "floor", "flower", "follow", "followed",
+        "food", "foot", "forest", "forget", "forgot", "forgotten", "form", "forty",
+        "found", "four", "fourth", "friday", "friend", "friends", "from", "front", "fruit",
+        "full", "funny", "future", "game", "garden", "gave", "general", "getting", "girl",
+        "girls", "give", "given", "giving", "glad", "glass", "goes", "going", "gold",
+        "gone", "good", "goodbye", "grandmother", "grandfather", "gray", "great", "green",
+        "grey", "ground", "group", "grow", "growing", "guess", "hair", "half", "hand",
+        "hands", "happen", "happened", "happy", "hard", "hate", "hated", "have", "having",
+        "head", "health", "hear", "heard", "heart", "heavy", "held", "hello", "help",
+        "helped", "here", "herself", "high", "himself", "history", "hold", "holding",
+        "home", "hope", "hoped", "hospital", "hotel", "hour", "hours", "house", "however",
+        "hundred", "hungry", "hurry", "hurt", "idea", "important", "inside", "instead",
+        "into", "island", "january", "join", "joined", "juice", "july", "jump", "june",
+        "just", "keep", "kept", "kids", "kind", "king", "kitchen", "knew", "know", "knowing",
+        "known", "lake", "land", "language", "large", "last", "late", "later", "laugh",
+        "laughed", "laughing", "learn", "learned", "learning", "least", "leave", "leaving",
+        "left", "legs", "less", "lesson", "letter", "level", "life", "lift", "light",
+        "like", "liked", "line", "lines", "list", "listen", "little", "live", "lived",
+        "living", "long", "longer", "look", "looked", "looking", "looks", "lose", "lost",
+        "lots", "loud", "love", "loved", "loving", "luck", "lucky", "lunch", "made",
+        "main", "make", "making", "many", "march", "market", "marry", "matter", "maybe",
+        "mean", "means", "meat", "meet", "meeting", "middle", "might", "mile", "milk",
+        "million", "mind", "mine", "minute", "minutes", "miss", "missed", "modern",
+        "moment", "monday", "money", "month", "months", "moon", "more", "morning", "most",
+        "mother", "mountain", "mouth", "move", "moved", "moving", "much", "music", "must",
+        "myself", "name", "named", "natural", "near", "nearly", "neck", "need", "needed",
+        "never", "news", "next", "nice", "night", "nine", "nobody", "noise", "none",
+        "normal", "north", "nose", "nothing", "november", "number", "october", "office",
+        "often", "okay", "once", "only", "open", "opened", "opening", "orange", "order",
+        "other", "others", "ours", "ourselves", "outside", "over", "page", "pages", "paid",
+        "pain", "paint", "paper", "parent", "parents", "park", "part", "party", "pass",
+        "passed", "past", "path", "people", "perfect", "period", "person", "phone", "photo",
+        "pick", "picked", "picture", "piece", "pink", "place", "plan", "plane", "plant",
+        "play", "played", "playing", "please", "pocket", "point", "police", "poor",
+        "popular", "possible", "power", "present", "pretty", "price", "print", "problem",
+        "public", "pull", "pulled", "push", "pushed", "putting", "queen", "question",
+        "quick", "quickly", "quiet", "quietly", "rain", "raining", "raise", "reached",
+        "read", "reading", "ready", "real", "really", "reason", "remember", "remembered",
+        "rest", "return", "rice", "rich", "ride", "right", "ring", "rise", "river", "road",
+        "rock", "room", "round", "rule", "running", "safe", "said", "salt", "same",
+        "saturday", "save", "saved", "saying", "says", "school", "seat", "second", "seen",
+        "self", "sell", "send", "sent", "september", "serious", "serve", "seven", "shall",
+        "shape", "share", "ship", "shirt", "shoes", "shop", "short", "shot", "should",
+        "shouldn", "show", "showed", "shown", "shut", "sick", "side", "sign", "silver",
+        "simple", "since", "sing", "single", "sister", "sitting", "size", "skin", "sleep",
+        "sleeping", "slept", "slow", "slowly", "small", "smaller", "smallest", "smile",
+        "smiled", "smiling", "smoke", "snow", "soft", "softly", "sold", "some", "someone",
+        "something", "sometimes", "somewhere", "song", "soon", "sorry", "sort", "sound",
+        "south", "space", "speak", "special", "spend", "spent", "spoke", "sport", "spring",
+        "stand", "star", "start", "started", "state", "station", "stay", "stayed", "step",
+        "still", "stone", "stood", "stop", "stopped", "store", "story", "street", "strong",
+        "student", "study", "such", "sudden", "suddenly", "sugar", "summer", "sunday",
+        "sunny", "super", "sure", "sweet", "swim", "system", "table", "take", "taken",
+        "taking", "talk", "talked", "talking", "tall", "taste", "teach", "teacher", "team",
+        "teeth", "tell", "telling", "tenth", "term", "test", "than", "thank", "thanks",
+        "that", "their", "them", "themselves", "then", "there", "these", "they", "thick",
+        "thin", "thing", "things", "think", "thinking", "third", "thirty", "this", "those",
+        "though", "thought", "thousand", "three", "through", "throw", "thursday", "ticket",
+        "time", "times", "tiny", "tired", "today", "together", "told", "tomorrow", "tonight",
+        "took", "touch", "toward", "towards", "town", "train", "travel", "tree", "trees",
+        "tried", "trip", "true", "truly", "tuesday", "turn", "turned", "turning", "twelve",
+        "twenty", "twice", "type", "types", "uncle", "under", "understand", "understood",
+        "unit", "until", "upon", "used", "using", "usual", "usually", "very", "view",
+        "village", "visit", "voice", "wait", "waited", "waiting", "wake", "walk", "walked",
+        "walking", "wall", "want", "wanted", "warm", "wash", "wasn", "watch", "watched",
+        "water", "wave", "ways", "weak", "wear", "wearing", "weather", "wednesday", "week",
+        "weeks", "welcome", "well", "went", "were", "west", "what", "when", "where",
+        "whether", "which", "while", "white", "whole", "whom", "whose", "wide", "wife",
+        "wild", "will", "wind", "window", "wine", "winter", "wish", "with", "within",
+        "without", "woke", "woman", "women", "wonder", "wonderful", "wood", "word", "words",
+        "work", "worked", "working", "world", "worry", "worse", "worst", "worth", "would",
+        "wouldn", "write", "writing", "written", "wrong", "wrote", "year", "years", "yellow",
+        "yesterday", "young", "your", "yourself", "zero"
+    )
+
+    // Genuine literary / advanced words (CEFR C1-C2 / challenging novel vocabulary),
+    // INCLUDING short hard words like "glib", "grim", "wry", "taut", "aloof", "curt".
+    private val hardWords = setOf(
+        "acrid", "aloof", "ambiguous", "apathy", "apprehension", "ardent", "astute",
+        "austere", "balk", "bleak", "blight", "blunt", "brash", "brisk", "brood", "callous",
+        "candid", "cautious", "chide", "clench", "coerce", "concise", "condescend", "convey",
+        "cower", "crisp", "crouch", "cryptic", "curt", "cynical", "daunt", "deceive", "deft",
+        "despair", "desperate", "dingy", "disdain", "dismal", "dour", "drab", "dread",
+        "dubious", "dwindle", "elude", "eloquent", "eminent", "endure", "enigma", "ephemeral",
+        "erratic", "evade", "exquisite", "falter", "feeble", "feint", "fervent", "fickle",
+        "flinch", "foe", "forlorn", "frail", "frantic", "frown", "furtive", "gaunt", "ghastly",
+        "glib", "glimpse", "gloom", "gnaw", "grave", "grim", "grudge", "guile", "haggard",
+        "harsh", "haughty", "heed", "heinous", "hesitate", "hoarse", "hollow", "humbug",
+        "imminent", "impassive", "impulsive", "indignant", "inexorable", "innate", "insolent",
+        "intrepid", "ire", "jaunty", "jolt", "keen", "languid", "leer", "lethargic", "linger",
+        "loathe", "lofty", "lucid", "lull", "luminous", "lurk", "malice", "mar", "meager",
+        "meek", "melancholy", "menace", "merely", "mirth", "morose", "mournful", "murky",
+        "murmur", "naive", "nemesis", "nimble", "noxious", "oblivious", "obscure", "ominous",
+        "opaque", "oppress", "palpable", "paradox", "parched", "pensive", "peril", "perish",
+        "persistent", "perverse", "petty", "pious", "placid", "plaintive", "poignant",
+        "pompous", "ponder", "pragmatic", "precarious", "prickled", "profound", "prowl",
+        "prudent", "quell", "quiver", "rancor", "rash", "reckon", "recoil", "reek", "relent",
+        "reluctant", "remorse", "reproach", "repulse", "resent", "resilient", "resilience",
+        "resolute", "reticent", "revere", "rigid", "ruthless", "scant", "scorn", "scowl",
+        "scrutinize", "seep", "serene", "sever", "shrewd", "shrug", "sigh", "sinister",
+        "skeptical", "smug", "snarl", "sneer", "solemn", "solitude", "somber", "sombre",
+        "spite", "spurn", "stark", "stoic", "stolid", "stern", "strife", "stumble", "subdue",
+        "subtle", "sullen", "sunder", "superficial", "suppress", "surmise", "suspicious",
+        "tactful", "tainted", "taunt", "taut", "tedious", "tenuous", "tepid", "terse",
+        "thwart", "timid", "torment", "trite", "trudge", "turmoil", "uncanny", "unfamiliar",
+        "unruly", "urbane", "vague", "vain", "valor", "vanish", "vehement", "venerable",
+        "vex", "vicious", "vigilant", "vilify", "vindicate", "vivid", "volatile", "wane",
+        "wary", "weary", "wince", "wistful", "wither", "wrath", "wry", "yearn", "zeal"
+    )
+
+    private val academicSuffixes = listOf(
+        "ology", "esque", "phobia", "phile", "itous", "uous", "ious", "eous",
+        "ation", "ition", "ment", "ance", "ence", "ism", "ity", "ive", "tude", "osis"
+    )
+
     /**
-     * Estimates reading difficulty for a chapter or book snippet.
+     * Classifies an English word by REAL vocabulary difficulty (not raw character count).
+     * - Long everyday words like "something" or "afternoon" -> EASY
+     * - Short literary/rare words like "grim", "wry", "aloof", "curt" -> HARD
+     */
+    fun wordLevel(rawWord: String): WordLevel {
+        val w = rawWord.trim().lowercase().trim('-', '\'', '’', '.', ',', '!', '?', ';', ':', '"')
+        if (w.length < 3 || !w.all { it.isLetter() }) return WordLevel.EASY
+        if (w in easyWords) return WordLevel.EASY
+        if (w in hardWords) return WordLevel.HARD
+
+        // Simple stem check against easyWords so plural/past/ing forms of easy words stay EASY
+        val easyStems = listOf(
+            if (w.endsWith("ies") && w.length > 4) w.dropLast(3) + "y" else "",
+            if (w.endsWith("es") && w.length > 4) w.dropLast(2) else "",
+            if (w.endsWith("s") && w.length > 3) w.dropLast(1) else "",
+            if (w.endsWith("ing") && w.length > 5) w.dropLast(3) else "",
+            if (w.endsWith("ing") && w.length > 5) w.dropLast(3) + "e" else "",
+            if (w.endsWith("ed") && w.length > 4) w.dropLast(2) else "",
+            if (w.endsWith("ed") && w.length > 4) w.dropLast(1) else "",
+            if (w.endsWith("ly") && w.length > 4) w.dropLast(2) else ""
+        )
+        if (easyStems.any { it.isNotEmpty() && it in easyWords }) return WordLevel.EASY
+        if (easyStems.any { it.isNotEmpty() && it in hardWords }) return WordLevel.HARD
+
+        if (academicSuffixes.any { w.endsWith(it) } && w.length >= 6) return WordLevel.HARD
+        return WordLevel.MEDIUM
+    }
+
+    /**
+     * Decides whether a word should be shown as an inline hint / pre-read key word
+     * for the learner's selected level (BEGINNER / INTERMEDIATE / ADVANCED).
+     */
+    fun shouldShowHintForLevel(rawWord: String, learnerLevelName: String): Boolean {
+        return when (wordLevel(rawWord)) {
+            WordLevel.EASY -> false
+            WordLevel.MEDIUM -> learnerLevelName == "BEGINNER"
+            WordLevel.HARD -> true
+        }
+    }
+
+    /**
+     * Estimates reading difficulty for a chapter or book snippet based on actual
+     * vocabulary difficulty distribution (not raw word length).
      */
     fun estimateDifficulty(text: String): String {
         val words = text.split(Regex("\\s+"))
             .map { it.trim('.', ',', '!', '?', ';', ':', '"', '“', '”', '‘', '’', '\'') }
-            .filter { it.length >= 2 && it.all { c -> c.isLetter() } }
+            .filter { it.length >= 3 && it.all { c -> c.isLetter() } }
         if (words.size < 10) return "Easy"
 
-        val avgLen = words.map { it.length }.average()
-        val longRatio = words.count { it.length >= 8 }.toDouble() / words.size
+        val hardRatio = words.count { wordLevel(it) == WordLevel.HARD }.toDouble() / words.size
+        val nonEasyRatio = words.count { wordLevel(it) != WordLevel.EASY }.toDouble() / words.size
         return when {
-            avgLen >= 5.6 || longRatio >= 0.22 -> "Hard"
-            avgLen >= 4.7 || longRatio >= 0.12 -> "Medium"
+            hardRatio >= 0.06 || nonEasyRatio >= 0.38 -> "Hard"
+            hardRatio >= 0.025 || nonEasyRatio >= 0.22 -> "Medium"
             else -> "Easy"
         }
     }
 
     private val commonStopWords = setOf(
-        "about", "above", "after", "again", "against", "always", "another", "around",
-        "because", "before", "behind", "below", "between", "could", "during", "every",
-        "first", "found", "great", "having", "house", "inside", "little", "never",
-        "night", "other", "people", "place", "right", "should", "since", "small",
-        "something", "sound", "still", "their", "there", "these", "thing", "think",
-        "those", "through", "under", "until", "water", "where", "which", "while",
-        "without", "world", "would", "years", "young", "chapter", "story", "author", "prologue", "epilogue", "pages"
+        "chapter", "story", "author", "prologue", "epilogue", "pages"
     )
 
     /**
-     * Picks up to [limit] important/harder unique words from chapter text that exist
-     * in our offline dictionary so learners can preview them before reading.
+     * Picks up to [limit] genuinely difficult unique words from chapter text that exist
+     * in our dictionary map (prioritizing HARD over MEDIUM words, never EASY words).
      */
     fun extractPreReadKeywords(
         chapterText: String,
@@ -276,21 +460,20 @@ object EnglishHelper {
     ): List<DictionaryResult> {
         val tokens = chapterText.lowercase()
             .split(Regex("[^a-zA-Z]+"))
-            .filter { it.length >= 5 && it !in commonStopWords }
+            .filter { it.length >= 3 && it !in commonStopWords && wordLevel(it) != WordLevel.EASY }
+            .distinct()
 
-        val counts = mutableMapOf<String, Int>()
-        tokens.forEach { token ->
-            counts[token] = (counts[token] ?: 0) + 1
-        }
-
-        return counts.entries
-            .mapNotNull { (word, _) ->
-                offlineDict[word]?.let { word to it }
+        return tokens
+            .mapNotNull { word ->
+                offlineDict[word]?.let { Triple(word, wordLevel(word), it) }
             }
-            .sortedByDescending { (word, _) -> word.length }
-            .distinctBy { it.second.word.lowercase() }
+            .sortedWith(
+                compareByDescending<Triple<String, WordLevel, DictionaryResult>> { it.second == WordLevel.HARD }
+                    .thenBy { it.first }
+            )
+            .distinctBy { it.third.word.lowercase() }
             .take(limit)
-            .map { it.second }
+            .map { it.third }
     }
 
     /**
