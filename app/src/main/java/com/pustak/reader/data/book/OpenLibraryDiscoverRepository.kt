@@ -442,6 +442,55 @@ object OpenLibraryDiscoverRepository {
         }
     }
 
+    /**
+     * Fetches directly downloadable public-domain books from Open Library + Internet Archive.
+     * Much faster and more reliable than gutendex.com on networks that throttle Gutenberg.
+     */
+    suspend fun fetchPublicDomainBooks(
+        context: Context? = null,
+        query: String = "",
+        topic: String = "",
+        yearStart: Int? = null,
+        yearEnd: Int? = null,
+        page: Int = 1,
+        forceRefresh: Boolean = false
+    ): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safePage = page.coerceAtLeast(1)
+            val qParts = buildList {
+                if (query.isNotBlank()) add(query.trim())
+                if (topic.isNotBlank()) add("subject:\"${topic.trim()}\"")
+                if (yearStart != null && yearEnd != null) {
+                    add("first_publish_year:[$yearStart TO $yearEnd]")
+                }
+                add("ebook_access:public")
+                add("has_fulltext:true")
+            }
+            val rawQuery = qParts.joinToString(" AND ")
+            val encoded = URLEncoder.encode(rawQuery, "UTF-8")
+            val cacheKey = "ol_free_${query}_${topic}_${yearStart ?: ""}_${yearEnd ?: ""}_p$safePage"
+                .lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]+"), "_").take(72)
+            val cacheFile = context?.let {
+                File(File(it.cacheDir, "discover_cache").apply { mkdirs() }, "$cacheKey.json")
+            }
+
+            if (!forceRefresh && cacheFile != null && cacheFile.exists()) {
+                val age = System.currentTimeMillis() - cacheFile.lastModified()
+                if (age in 0..CACHE_TTL_MS) {
+                    val cached = runCatching { parseBooksJson(cacheFile.readText(Charsets.UTF_8)) }.getOrNull()
+                    if (!cached.isNullOrEmpty()) return@runCatching cached.filter { !it.iaIdentifier.isNullOrBlank() }
+                }
+            }
+
+            val body = httpGet("$API_BASE/search.json?q=$encoded&sort=editions&limit=$PAGE_SIZE&page=$safePage")
+            val items = parseBooksJson(body).filter { !it.iaIdentifier.isNullOrBlank() }
+            if (items.isNotEmpty() && cacheFile != null) {
+                runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
+            }
+            items
+        }
+    }
+
     suspend fun fetchWorkDescription(workKey: String): String? = withContext(Dispatchers.IO) {
         val cleanKey = workKey.trim().removePrefix("/")
         if (cleanKey.isBlank()) return@withContext null
@@ -605,39 +654,41 @@ object OpenLibraryDiscoverRepository {
 
     /**
      * Resolves verified free public-domain download options for a Discover book:
-     * 1) Project Gutenberg (Gutendex) EPUB match
-     * 2) Internet Archive direct EPUB/PDF when the work is marked public domain (`ia` + `public_scan_b`)
+     * 1) Internet Archive direct EPUB/PDF first (fast & reliable when `ia` + `public_scan_b` are set)
+     * 2) Project Gutenberg EPUB fallback when Archive.org has no direct files
      */
     suspend fun resolveDownloadSources(book: DiscoverBookItem): List<DownloadSourceOption> = withContext(Dispatchers.IO) {
         val options = mutableListOf<DownloadSourceOption>()
 
-        // 1. Check Project Gutenberg via Gutendex
-        val gutenbergMatches = GutenbergRepository.searchClassics(query = book.title).getOrDefault(emptyList())
-        val normTitle = book.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-        val matchingGutenberg = gutenbergMatches.filter { item ->
-            val gTitle = item.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-            gTitle == normTitle || gTitle.contains(normTitle) || normTitle.contains(gTitle)
-        }.take(2)
-
-        matchingGutenberg.forEach { item ->
-            options.add(
-                DownloadSourceOption(
-                    id = "gutenberg_${item.id}",
-                    title = item.title,
-                    author = item.author,
-                    sourceLabel = "Project Gutenberg",
-                    formatLabel = "EPUB",
-                    downloadUrl = item.epubUrl
-                )
-            )
-        }
-
-        // 2. Check Internet Archive metadata when publicly downloadable
+        // 1. Check Internet Archive metadata FIRST (fast, avoids Gutenberg timeouts)
         val iaId = book.iaIdentifier?.trim().orEmpty()
         if (iaId.isNotBlank() && book.isPublicDomain) {
             runCatching {
                 val metaJson = httpGet("https://archive.org/metadata/$iaId")
                 options.addAll(parseArchiveDownloadOptions(iaId, book.title, book.author, metaJson))
+            }
+        }
+
+        // 2. Fallback to Project Gutenberg (OPDS / Gutendex) only if Archive.org didn't yield options
+        if (options.isEmpty()) {
+            val gutenbergMatches = GutenbergRepository.searchClassics(query = book.title).getOrDefault(emptyList())
+            val normTitle = book.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+            val matchingGutenberg = gutenbergMatches.filter { item ->
+                val gTitle = item.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                gTitle == normTitle || gTitle.contains(normTitle) || normTitle.contains(gTitle)
+            }.take(2)
+
+            matchingGutenberg.forEach { item ->
+                options.add(
+                    DownloadSourceOption(
+                        id = "gutenberg_${item.id}",
+                        title = item.title,
+                        author = item.author,
+                        sourceLabel = "Project Gutenberg",
+                        formatLabel = "EPUB",
+                        downloadUrl = item.epubUrl
+                    )
+                )
             }
         }
 

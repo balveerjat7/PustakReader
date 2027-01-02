@@ -20,8 +20,9 @@ data class ClassicBookItem(
 )
 
 enum class FreeCatalogSource(val label: String) {
-    GUTENBERG("Gutenberg"),
-    STANDARD_EBOOKS("Standard Ebooks")
+    ARCHIVE_FREE("Archive Free"),
+    STANDARD_EBOOKS("Standard Ebooks"),
+    GUTENBERG("Gutenberg")
 }
 
 /**

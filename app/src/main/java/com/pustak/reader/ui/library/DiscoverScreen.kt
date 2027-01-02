@@ -162,7 +162,7 @@ fun DiscoverScreen(
 
     var openedRankedList by remember { mutableStateOf<DiscoverListDef?>(null) }
     var openedGenreList by remember { mutableStateOf<DiscoverListDef?>(null) }
-    var selectedFreeSource by remember { mutableStateOf(FreeCatalogSource.GUTENBERG) }
+    var selectedFreeSource by remember { mutableStateOf(FreeCatalogSource.ARCHIVE_FREE) }
     var selectedFreeTopic by remember { mutableStateOf(FREE_EPUB_TOPICS.first()) }
     var freeSearchQuery by remember { mutableStateOf("") }
 
@@ -175,6 +175,7 @@ fun DiscoverScreen(
     var refreshNonce by remember { mutableIntStateOf(0) }
 
     var freeItems by remember { mutableStateOf<List<ClassicBookItem>>(emptyList()) }
+    var archiveFreeItems by remember { mutableStateOf<List<DiscoverBookItem>>(emptyList()) }
     var isLoadingFree by remember { mutableStateOf(false) }
     var freeError by remember { mutableStateOf<String?>(null) }
 
@@ -266,25 +267,43 @@ fun DiscoverScreen(
         isLoadingFree = true
         freeError = null
         val force = refreshNonce > 0
-        val result = if (selectedFreeSource == FreeCatalogSource.STANDARD_EBOOKS) {
-            GutenbergRepository.fetchStandardEbooks(
-                query = freeSearchQuery,
-                context = context,
-                forceRefresh = force
-            )
-        } else {
-            GutenbergRepository.searchClassics(
-                query = freeSearchQuery,
-                topic = selectedFreeTopic.topic,
-                authorYearStart = selectedFreeTopic.yearStart,
-                authorYearEnd = selectedFreeTopic.yearEnd,
-                context = context,
-                forceRefresh = force
-            )
+        when (selectedFreeSource) {
+            FreeCatalogSource.ARCHIVE_FREE -> {
+                val result = OpenLibraryDiscoverRepository.fetchPublicDomainBooks(
+                    context = context,
+                    query = freeSearchQuery,
+                    topic = selectedFreeTopic.topic,
+                    yearStart = selectedFreeTopic.yearStart,
+                    yearEnd = selectedFreeTopic.yearEnd,
+                    page = 1,
+                    forceRefresh = force
+                )
+                result
+                    .onSuccess { archiveFreeItems = it }
+                    .onFailure { freeError = it.message ?: "Could not load public-domain catalog." }
+            }
+            FreeCatalogSource.STANDARD_EBOOKS -> {
+                GutenbergRepository.fetchStandardEbooks(
+                    query = freeSearchQuery,
+                    context = context,
+                    forceRefresh = force
+                )
+                    .onSuccess { freeItems = it }
+                    .onFailure { freeError = it.message ?: "Could not load Standard Ebooks catalog." }
+            }
+            FreeCatalogSource.GUTENBERG -> {
+                GutenbergRepository.searchClassics(
+                    query = freeSearchQuery,
+                    topic = selectedFreeTopic.topic,
+                    authorYearStart = selectedFreeTopic.yearStart,
+                    authorYearEnd = selectedFreeTopic.yearEnd,
+                    context = context,
+                    forceRefresh = force
+                )
+                    .onSuccess { freeItems = it }
+                    .onFailure { freeError = it.message ?: "Could not load Project Gutenberg catalog." }
+            }
         }
-        result
-            .onSuccess { freeItems = it }
-            .onFailure { freeError = it.message ?: "Could not load free EPUB catalog." }
         isLoadingFree = false
     }
 
@@ -727,6 +746,7 @@ fun DiscoverScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -758,7 +778,7 @@ fun DiscoverScreen(
                     }
                 }
 
-                if (selectedFreeSource == FreeCatalogSource.GUTENBERG) {
+                if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE || selectedFreeSource == FreeCatalogSource.GUTENBERG) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -787,6 +807,12 @@ fun DiscoverScreen(
 
                 Spacer(Modifier.height(4.dp))
 
+                val isCurrentFreeEmpty = if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE) {
+                    archiveFreeItems.isEmpty()
+                } else {
+                    freeItems.isEmpty()
+                }
+
                 when {
                     isLoadingFree -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -796,7 +822,7 @@ fun DiscoverScreen(
                             ) {
                                 CircularProgressIndicator()
                                 Text(
-                                    text = "Loading ${selectedFreeSource.label} EPUBs…",
+                                    text = "Loading ${selectedFreeSource.label} books…",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -840,9 +866,9 @@ fun DiscoverScreen(
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(onClick = { refreshNonce++ }) { Text("Retry") }
-                                        val other = if (selectedFreeSource == FreeCatalogSource.GUTENBERG) {
+                                        val other = if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE) {
                                             FreeCatalogSource.STANDARD_EBOOKS
-                                        } else FreeCatalogSource.GUTENBERG
+                                        } else FreeCatalogSource.ARCHIVE_FREE
                                         OutlinedButton(onClick = { selectedFreeSource = other }) {
                                             Text("Try ${other.label}")
                                         }
@@ -851,7 +877,7 @@ fun DiscoverScreen(
                             }
                         }
                     }
-                    freeItems.isEmpty() -> {
+                    isCurrentFreeEmpty -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -859,9 +885,23 @@ fun DiscoverScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "No free EPUBs found here.",
+                                text = "No free books found here.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                    selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(archiveFreeItems, key = { it.workKey.ifBlank { "${it.title}_${it.author}" } }) { item ->
+                                DiscoverBookRow(
+                                    item = item,
+                                    onClick = { selectedBookDetail = item }
+                                )
+                            }
                         }
                     }
                     else -> {
