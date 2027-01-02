@@ -333,17 +333,201 @@ object OpenLibraryDiscoverRepository {
             subtitle = "Books explaining civilizations & eras",
             group = DiscoverListGroup.RANKED_LISTS,
             endpointPath = "/search.json?q=subject:world_history&sort=rating&limit=30"
+        ),
+        // Goodreads-style Popular Lists (live via Open Library API)
+        DiscoverListDef(
+            id = "gr_1001_books",
+            title = "1001 Must-Read Books",
+            subtitle = "Iconic novels to read in a lifetime",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:classic_literature+OR+subject:world_literature&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_booktok_viral",
+            title = "Viral & BookTok Hits",
+            subtitle = "Most talked-about modern romance & fantasy",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:contemporary_romance+OR+subject:young_adult_fiction&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_best_romance",
+            title = "Best Romance Novels",
+            subtitle = "Fan-favorite love stories & rom-coms",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:romance&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_psych_thriller",
+            title = "Psychological Thrillers",
+            subtitle = "Twisty, gripping mind-game suspense",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:psychological_thriller+OR+subject:psychological_fiction&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_cozy_mystery",
+            title = "Cozy Mysteries",
+            subtitle = "Lighthearted whodunits & clever sleuths",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:cozy_mystery+OR+subject:detective_fiction&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_dark_fantasy",
+            title = "Dark Fantasy & Magic",
+            subtitle = "Grimdark realms, sorcery & epic quests",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:dark_fantasy+OR+subject:high_fantasy&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_historical_romance",
+            title = "Historical Romance",
+            subtitle = "Regency, Victorian & period love stories",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:historical_romance+OR+subject:regency&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_literary_fiction",
+            title = "Best Literary Fiction",
+            subtitle = "Acclaimed character-driven storytelling",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:literary_fiction&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_space_opera",
+            title = "Space Opera & Cyberpunk",
+            subtitle = "Galactic empires & neon futures",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:space_opera+OR+subject:cyberpunk&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_true_crime",
+            title = "Best True Crime",
+            subtitle = "Gripping real-life investigations",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:true_crime&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_memoirs",
+            title = "Best Memoirs & Essays",
+            subtitle = "Unforgettable true personal stories",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:memoir+OR+subject:personal_narratives&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_gothic_classics",
+            title = "Gothic & Haunted Classics",
+            subtitle = "Moody castles, ghosts & dark romance",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:gothic_fiction&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_russian_classics",
+            title = "Russian Literature",
+            subtitle = "Tolstoy, Dostoevsky, Chekhov & more",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:russian_fiction+OR+subject:russian_literature&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_british_classics",
+            title = "British Classics",
+            subtitle = "Austen, Dickens, Brontë & Orwell",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:english_fiction+OR+subject:english_literature&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_american_classics",
+            title = "American Classics",
+            subtitle = "Twain, Fitzgerald, Hemingway & more",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:american_fiction+OR+subject:american_literature&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_french_classics",
+            title = "French Classics",
+            subtitle = "Hugo, Dumas, Camus & Verne",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:french_fiction+OR+subject:french_literature&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_japanese_lit",
+            title = "Japanese Literature",
+            subtitle = "Beloved novels from Japan",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:japanese_fiction+OR+subject:japanese_literature&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_productivity",
+            title = "Productivity & Focus",
+            subtitle = "Deep work, habits & peak performance",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:productivity+OR+subject:time_management&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_mindfulness",
+            title = "Mental Health & Mindfulness",
+            subtitle = "Calm, resilience & emotional wellbeing",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:mindfulness+OR+subject:mental_health&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_startups",
+            title = "Entrepreneurship & Startups",
+            subtitle = "Building companies & leadership lessons",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:entrepreneurship+OR+subject:startups&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_war_military",
+            title = "War & Military History",
+            subtitle = "Epic conflicts & historical accounts",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:military_history+OR+subject:world_war&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_myth_retellings",
+            title = "Mythology & Retellings",
+            subtitle = "Legends reimagined for modern readers",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:mythology+OR+subject:greek_mythology&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_graphic_manga",
+            title = "Graphic Novels & Manga",
+            subtitle = "Top-rated comics & manga series",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:graphic_novels+OR+subject:manga&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_women_voices",
+            title = "Feminist & Women's Voices",
+            subtitle = "Influential books by & about women",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:feminism+OR+subject:women_authors&sort=readinglog&limit=30"
+        ),
+        DiscoverListDef(
+            id = "gr_middle_grade",
+            title = "Middle Grade Adventures",
+            subtitle = "Fun, easy-reading adventures & magic",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:juvenile_fiction&sort=readinglog&limit=30"
         )
     )
 
     val GENRE_LISTS: List<DiscoverListDef> = listOf(
         genre("fiction", "Fiction", "Timeless & contemporary stories"),
         genre("classics", "Classics", "Enduring literary masterpieces"),
+        genre("literary_fiction", "Literary Fiction", "Acclaimed character-driven novels"),
+        genre("contemporary", "Contemporary", "Modern life & relationships"),
         genre("mystery", "Mystery & Thriller", "Detectives, suspense & whodunits"),
+        genre("thrillers", "Psychological Thriller", "Twisty mind-game suspense"),
+        genre("crime", "Crime & Detective", "Investigations & noir"),
+        genre("true_crime", "True Crime", "Real-life criminal cases"),
         genre("romance", "Romance", "Love stories across eras"),
+        genre("historical_romance", "Historical Romance", "Period love & drama"),
         genre("fantasy", "Fantasy", "Magic, epics & imagined worlds"),
         genre("science_fiction", "Science Fiction", "Space, future & speculative tales"),
+        genre("dystopian", "Dystopian", "Alternate societies & survival"),
         genre("horror", "Horror", "Supernatural & chilling reads"),
+        genre("gothic_fiction", "Gothic", "Dark, atmospheric classics"),
         genre("historical_fiction", "Historical Fiction", "Stories set in the past"),
         genre("adventure", "Adventure", "Journeys, quests & exploration"),
         genre("young_adult", "Young Adult", "Accessible coming-of-age novels"),
@@ -351,22 +535,40 @@ object OpenLibraryDiscoverRepository {
         genre("humor", "Humor & Comedy", "Witty, lighthearted & funny reads"),
         genre("drama", "Drama & Plays", "Stage plays & classic theatre"),
         genre("comics", "Comics & Graphic", "Visual storytelling & graphic novels"),
-        genre("biography", "Biography", "Real lives & memoirs"),
+        genre("manga", "Manga", "Japanese comics & series"),
+        genre("biography", "Biography", "Real lives & portraits"),
         genre("autobiography", "Autobiography", "First-person life stories"),
+        genre("memoir", "Memoir", "Intimate personal narratives"),
+        genre("essays", "Essays", "Thoughtful non-fiction prose"),
         genre("self_help", "Self-Help", "Habits, focus & personal growth"),
         genre("philosophy", "Philosophy", "Big questions & classic thinkers"),
         genre("psychology", "Psychology", "Mind, behavior & decisions"),
         genre("history", "History", "Civilizations & turning points"),
+        genre("politics", "Politics & Society", "Government, power & ideas"),
+        genre("sociology", "Sociology", "Human culture & communities"),
         genre("business", "Business", "Strategy, economics & leadership"),
+        genre("economics", "Economics", "Markets, growth & policy"),
         genre("finance", "Finance & Investing", "Money, wealth & markets"),
         genre("science", "Science", "Nature, physics & discovery"),
+        genre("astronomy", "Astronomy & Space", "Stars, cosmos & astrophysics"),
         genre("technology", "Technology & AI", "Computing, innovation & future"),
+        genre("computer_science", "Programming & CS", "Code, software & algorithms"),
+        genre("medicine", "Medicine", "Health science & medical stories"),
         genre("health", "Health & Wellness", "Fitness, nutrition & wellbeing"),
+        genre("cooking", "Cooking & Food", "Recipes, culinary & food writing"),
         genre("travel", "Travel", "Journeys, places & cultures"),
+        genre("nature", "Nature & Environment", "Wildlife, ecology & planet"),
         genre("religion", "Spirituality & Religion", "Faith, ethics & sacred texts"),
         genre("mythology", "Mythology", "Legends, gods & folklore"),
         genre("art", "Art & Design", "Creativity, painting & aesthetics"),
+        genre("architecture", "Architecture", "Buildings, spaces & urban design"),
+        genre("photography", "Photography", "Visual essays & camera craft"),
         genre("music", "Music", "Composers, songs & culture"),
+        genre("sports", "Sports", "Athletes, games & strategy"),
+        genre("parenting", "Parenting & Family", "Raising kids & family life"),
+        genre("education", "Education", "Learning, teaching & schools"),
+        genre("law", "Law & Justice", "Courts, rights & legal history"),
+        genre("gardening", "Gardening", "Plants, soil & home gardens"),
         genre("children", "Children's & Fables", "Easy English stories & classics"),
         genre("poetry", "Poetry", "Verse & classic collections")
     )
@@ -445,11 +647,19 @@ object OpenLibraryDiscoverRepository {
         }
 
         // Open Library /trending/*.json endpoints ignore offset and cap at ~50 unique books.
-        // For page 2+, continue seamlessly with popular fiction/books sorted by editions
-        // so scrolling keeps showing fresh books instead of repeating the same list.
+        // Give each trending window its own distinct paginated /search.json continuation so
+        // scrolling past 50 keeps loading fresh, relevant books without stalling or repeating.
         if (endpointPath.startsWith("/trending/") && safePage > 1) {
-            val encodedQ = URLEncoder.encode("subject:fiction", "UTF-8")
-            return "/search.json?q=$encodedQ&sort=editions&fields=$SEARCH_FIELDS&limit=$safeSize&page=$safePage"
+            val (q, sort) = when {
+                endpointPath.contains("forever") -> "readinglog_count:[100 TO *]" to "readinglog"
+                endpointPath.contains("daily") -> "currently_reading_count:[1 TO *]" to "currently_reading"
+                endpointPath.contains("weekly") -> "want_to_read_count:[10 TO *]" to "want_to_read"
+                endpointPath.contains("monthly") -> "subject:fiction" to "rating"
+                endpointPath.contains("yearly") -> "first_publish_year:[2024 TO 2027]" to "readinglog"
+                else -> "subject:fiction" to "readinglog"
+            }
+            val encodedQ = URLEncoder.encode(q, "UTF-8")
+            return "/search.json?q=$encodedQ&sort=$sort&fields=$SEARCH_FIELDS&limit=$safeSize&page=$safePage"
         }
 
         val base = endpointPath.replace(Regex("limit=\\d+"), "limit=$safeSize")

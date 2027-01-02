@@ -269,40 +269,53 @@ fun DiscoverScreen(
         if (isLoadingDiscover || isLoadingMore || !hasMorePages) return
         val listDef = openedListDef
         if (activeSearchTerm.isBlank() && listDef == null) return
-        val nextPage = currentPage + 1
         isLoadingMore = true
         scope.launch {
-            val result = if (activeSearchTerm.isNotBlank()) {
-                OpenLibraryDiscoverRepository.searchBooks(
-                    query = activeSearchTerm,
-                    page = nextPage,
-                    yearStart = discoverYearStart,
-                    yearEnd = discoverYearEnd,
-                    publicDomainOnly = freeOnlyFilter
-                )
-            } else {
-                OpenLibraryDiscoverRepository.fetchList(
-                    context = context,
-                    listDef = listDef!!,
-                    page = nextPage,
-                    freeOnly = freeOnlyFilter,
-                    yearStart = discoverYearStart,
-                    yearEnd = discoverYearEnd
-                )
-            }
-            result.onSuccess { more ->
-                val seen = discoverItems.mapTo(HashSet()) { it.workKey.ifBlank { "${it.title}_${it.author}" } }
+            var nextPage = currentPage + 1
+            var attempts = 0
+            val maxAttempts = 3
+            var canContinue = hasMorePages
+            val seen = discoverItems.mapTo(HashSet()) { it.workKey.ifBlank { "${it.title}_${it.author}" } }
+            val accumulated = mutableListOf<DiscoverBookItem>()
+            val minPageSize = if (freeOnlyFilter) 8 else OpenLibraryDiscoverRepository.PAGE_SIZE / 2
+
+            while (attempts < maxAttempts && canContinue && accumulated.isEmpty()) {
+                attempts++
+                val result = if (activeSearchTerm.isNotBlank()) {
+                    OpenLibraryDiscoverRepository.searchBooks(
+                        query = activeSearchTerm,
+                        page = nextPage,
+                        yearStart = discoverYearStart,
+                        yearEnd = discoverYearEnd,
+                        publicDomainOnly = freeOnlyFilter
+                    )
+                } else {
+                    OpenLibraryDiscoverRepository.fetchList(
+                        context = context,
+                        listDef = listDef!!,
+                        page = nextPage,
+                        freeOnly = freeOnlyFilter,
+                        yearStart = discoverYearStart,
+                        yearEnd = discoverYearEnd
+                    )
+                }
+                val more = result.getOrElse {
+                    Toast.makeText(context, it.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
+                    break
+                }
                 val fresh = more.filter { seen.add(it.workKey.ifBlank { "${it.title}_${it.author}" }) }
                 if (fresh.isNotEmpty()) {
-                    discoverItems = discoverItems + fresh
-                    currentPage = nextPage
-                    hasMorePages = more.size >= (if (freeOnlyFilter) 8 else OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
-                } else {
-                    hasMorePages = false
+                    accumulated.addAll(fresh)
                 }
-            }.onFailure {
-                Toast.makeText(context, it.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
+                currentPage = nextPage
+                nextPage++
+                canContinue = more.size >= minPageSize
             }
+
+            if (accumulated.isNotEmpty()) {
+                discoverItems = discoverItems + accumulated
+            }
+            hasMorePages = canContinue
             isLoadingMore = false
         }
     }

@@ -133,14 +133,29 @@ class OpenLibraryDiscoverRepositoryTest {
 
     @Test
     fun buildPaginatedEndpoint_preservesRealQueryAndHandlesTrendingPage2() {
-        val trendingPage2 = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+        val trendingDailyPage2 = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
             "/trending/daily.json?limit=30",
             page = 2,
             pageSize = 24
         )
-        assertTrue(trendingPage2.startsWith("/search.json?"))
-        assertTrue(trendingPage2.contains("subject%3Afiction"))
-        assertTrue(trendingPage2.endsWith("&page=2"))
+        assertTrue(trendingDailyPage2.startsWith("/search.json?"))
+        assertTrue(trendingDailyPage2.contains("sort=currently_reading"))
+        assertTrue(trendingDailyPage2.endsWith("&page=2"))
+
+        val trendingForeverPage2 = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/trending/forever.json?limit=30",
+            page = 2,
+            pageSize = 24
+        )
+        assertTrue(trendingForeverPage2.contains("sort=readinglog"))
+        assertTrue(trendingForeverPage2.contains("readinglog_count"))
+
+        val trendingYearlyPage2 = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/trending/yearly.json?limit=30",
+            page = 2,
+            pageSize = 24
+        )
+        assertTrue(trendingYearlyPage2.contains("first_publish_year"))
 
         val classicsFree = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
             "/search.json?q=subject:classics&sort=rating&limit=30",
