@@ -1,0 +1,105 @@
+package com.pustak.reader.data.book
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OpenLibraryDiscoverRepositoryTest {
+
+    @Test
+    fun parseBooksJson_parsesSubjectsAndTrendingWorksShape() {
+        val json = """
+            {
+              "works": [
+                {
+                  "key": "/works/OL1W",
+                  "title": "Pride and Prejudice",
+                  "authors": [{"name": "Jane Austen"}],
+                  "first_publish_year": 1813,
+                  "cover_id": 8231990,
+                  "edition_count": 420
+                },
+                {
+                  "key": "/works/OL1W",
+                  "title": "Pride and Prejudice",
+                  "authors": [{"name": "Jane Austen"}]
+                }
+              ]
+            }
+        """.trimIndent()
+        val items = OpenLibraryDiscoverRepository.parseBooksJson(json)
+        assertEquals(1, items.size)
+        assertEquals("/works/OL1W", items[0].workKey)
+        assertEquals("Jane Austen", items[0].author)
+        assertEquals(1813, items[0].firstPublishYear)
+        assertEquals(8231990, items[0].coverId)
+        assertEquals(420, items[0].editionCount)
+        assertEquals("https://covers.openlibrary.org/b/id/8231990-M.jpg", items[0].coverUrl("M"))
+    }
+
+    @Test
+    fun parseBooksJson_parsesSearchDocsShapeWithRating() {
+        val json = """
+            {
+              "docs": [
+                {
+                  "key": "/works/OL2W",
+                  "title": "1984",
+                  "author_name": ["George Orwell"],
+                  "first_publish_year": 1949,
+                  "cover_i": 7222246,
+                  "edition_count": 300,
+                  "ratings_average": 4.35
+                }
+              ]
+            }
+        """.trimIndent()
+        val items = OpenLibraryDiscoverRepository.parseBooksJson(json)
+        assertEquals(1, items.size)
+        assertEquals("George Orwell", items[0].author)
+        assertEquals(1949, items[0].firstPublishYear)
+        assertEquals(7222246, items[0].coverId)
+        assertTrue((items[0].ratingAverage ?: 0f) > 4.3f)
+    }
+
+    @Test
+    fun extractDescription_handlesStringObjectAndMissing() {
+        assertEquals(
+            "A timeless classic.",
+            OpenLibraryDiscoverRepository.extractDescription("""{"description": "A timeless   classic."}""")
+        )
+        assertEquals(
+            "Object description value.",
+            OpenLibraryDiscoverRepository.extractDescription("""{"description": {"type": "/type/text", "value": "Object description value."}}""")
+        )
+        assertNull(OpenLibraryDiscoverRepository.extractDescription("""{"title": "No desc"}"""))
+    }
+
+    @Test
+    fun parseArchiveDownloadOptions_skipsPrivateAndEncryptedFiles() {
+        val json = """
+            {
+              "files": [
+                {"name": "secret.epub", "private": "true"},
+                {"name": "book_encrypted.pdf"},
+                {"name": "public book.epub"},
+                {"name": "public_book.pdf"}
+              ]
+            }
+        """.trimIndent()
+        val opts = OpenLibraryDiscoverRepository.parseArchiveDownloadOptions("item123", "Sample", "Author", json)
+        assertEquals(2, opts.size)
+        assertEquals("EPUB", opts[0].formatLabel)
+        assertEquals("https://archive.org/download/item123/public%20book.epub", opts[0].downloadUrl)
+        assertEquals("PDF", opts[1].formatLabel)
+        assertEquals("https://archive.org/download/item123/public_book.pdf", opts[1].downloadUrl)
+    }
+
+    @Test
+    fun formatBytes_formatsReadableUnits() {
+        assertEquals("512 B", BookDownloadManager.formatBytes(512L))
+        assertEquals("2 KB", BookDownloadManager.formatBytes(2048L))
+        assertEquals("1.5 MB", BookDownloadManager.formatBytes((1.5 * 1024 * 1024).toLong()))
+    }
+}

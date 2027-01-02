@@ -33,6 +33,7 @@ import com.pustak.reader.data.local.BookEntity
 import com.pustak.reader.data.prefs.ReaderSettings
 import com.pustak.reader.data.prefs.ReaderThemeMode
 import com.pustak.reader.data.stats.ReadingStatsHelper
+import com.pustak.reader.ui.library.DiscoverScreen
 import com.pustak.reader.ui.library.FolderScanDialog
 import com.pustak.reader.ui.library.FreeClassicsDialog
 import com.pustak.reader.ui.library.LibraryScreen
@@ -251,6 +252,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onBrowseClassicsClick = {
                                 showClassicsDialog = true
+                            },
+                            onOpenDiscover = {
+                                navController.navigate("discover")
                             }
                         )
                     }
@@ -314,6 +318,16 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { app.preferences.setDailyGoalMinutes(mins) }
                             },
                             onOpenBook = { bookId ->
+                                navController.navigate("reader/$bookId")
+                            },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable("discover") {
+                        DiscoverScreen(
+                            bookImporter = app.bookImporter,
+                            onOpenBookById = { bookId ->
                                 navController.navigate("reader/$bookId")
                             },
                             onBack = { navController.popBackStack() }

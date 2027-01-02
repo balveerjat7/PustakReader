@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LibraryAdd
@@ -110,7 +111,8 @@ fun LibraryScreen(
     onDeleteBook: (BookEntity) -> Unit,
     onOpenVocabulary: () -> Unit,
     onOpenStats: () -> Unit,
-    onBrowseClassicsClick: () -> Unit = {}
+    onBrowseClassicsClick: () -> Unit = {},
+    onOpenDiscover: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -173,6 +175,12 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenDiscover) {
+                        Icon(
+                            imageVector = Icons.Default.Explore,
+                            contentDescription = "Discover & Lists"
+                        )
+                    }
                     IconButton(onClick = onOpenStats) {
                         Icon(
                             imageVector = Icons.Default.BarChart,

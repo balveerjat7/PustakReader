@@ -1,0 +1,643 @@
+package com.pustak.reader.data.book
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+
+enum class DiscoverListGroup(val label: String) {
+    RANKED_LISTS("Lists"),
+    GENRES("Genres")
+}
+
+data class DiscoverListDef(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val group: DiscoverListGroup,
+    val endpointPath: String
+)
+
+data class DownloadSourceOption(
+    val id: String,
+    val title: String,
+    val author: String,
+    val sourceLabel: String, // e.g. "Project Gutenberg" or "Internet Archive"
+    val formatLabel: String, // "EPUB" or "PDF"
+    val downloadUrl: String
+)
+
+data class DiscoverBookItem(
+    val workKey: String,
+    val title: String,
+    val author: String,
+    val firstPublishYear: Int? = null,
+    val coverId: Int? = null,
+    val editionCount: Int = 0,
+    val ratingAverage: Float? = null,
+    val iaIdentifier: String? = null,
+    val isPublicDomain: Boolean = false
+) {
+    fun coverUrl(size: String = "M"): String? {
+        return coverId?.takeIf { it > 0 }?.let {
+            "https://covers.openlibrary.org/b/id/$it-$size.jpg"
+        }
+    }
+
+    fun openLibraryUrl(): String {
+        val clean = workKey.trim().removePrefix("/")
+        return if (clean.isNotBlank()) "https://openlibrary.org/$clean"
+        else "https://openlibrary.org/search?q=${URLEncoder.encode(title, "UTF-8")}"
+    }
+}
+
+/**
+ * Fetches live ranked lists ("Best Books Ever", "Books Everyone Should Read",
+ * "Best of the 20th Century", Trending, Award Winners) and genre catalogues
+ * directly from Open Library's official public JSON APIs, with a 24-hour disk cache.
+ * Zero book lists are hardcoded inside the app.
+ */
+object OpenLibraryDiscoverRepository {
+
+    private const val API_BASE = "https://openlibrary.org"
+    private const val CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+
+    val RANKED_LISTS: List<DiscoverListDef> = listOf(
+        // Popular & Trending
+        DiscoverListDef(
+            id = "best_ever",
+            title = "Best Books Ever",
+            subtitle = "All-time most popular & beloved books",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/trending/forever.json?limit=30"
+        ),
+        DiscoverListDef(
+            id = "trending_daily",
+            title = "Trending Today",
+            subtitle = "What readers are opening right now",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/trending/daily.json?limit=30"
+        ),
+        DiscoverListDef(
+            id = "trending_weekly",
+            title = "Trending This Week",
+            subtitle = "Top books this week",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/trending/weekly.json?limit=30"
+        ),
+        DiscoverListDef(
+            id = "trending_monthly",
+            title = "Trending This Month",
+            subtitle = "Most read over the past 30 days",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/trending/monthly.json?limit=30"
+        ),
+        DiscoverListDef(
+            id = "trending_yearly",
+            title = "Top This Year",
+            subtitle = "Most popular over the past 12 months",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/trending/yearly.json?limit=30"
+        ),
+
+        // Must-Read & All-Time Greats
+        DiscoverListDef(
+            id = "everyone_should_read",
+            title = "Everyone Should Read",
+            subtitle = "Top-rated classics & essential reads",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:classics&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "most_published_ever",
+            title = "Most Published Ever",
+            subtitle = "Books with the most editions worldwide",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:fiction&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_19th_century",
+            title = "Best of 19th Century",
+            subtitle = "Iconic books published 1801–1900",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=first_publish_year:[1801+TO+1900]&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_20th_century",
+            title = "Best of 20th Century",
+            subtitle = "Defining books published 1901–2000",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=first_publish_year:[1901+TO+2000]&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_21st_century",
+            title = "Best of 21st Century",
+            subtitle = "Most widely published modern books (2001+)",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=first_publish_year:[2001+TO+2026]&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "golden_era_1950_1999",
+            title = "Modern Classics (1950–1999)",
+            subtitle = "Influential mid-to-late 20th century reads",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=first_publish_year:[1950+TO+1999]+AND+subject:fiction&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_2010s",
+            title = "Best of the 2010s",
+            subtitle = "Top-rated books published 2010–2019",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=first_publish_year:[2010+TO+2019]&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_2020s",
+            title = "Top Recent Releases (2020+)",
+            subtitle = "Highest-rated recent books",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=first_publish_year:[2020+TO+2026]&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "ancient_epics",
+            title = "Ancient Classics & Epics",
+            subtitle = "Mythology, antiquity & timeless epics",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:epic_poetry+OR+subject:classical_literature&sort=editions&limit=30"
+        ),
+
+        // Prestigious Awards & Honors
+        DiscoverListDef(
+            id = "award_winners",
+            title = "Pulitzer Prize Winners",
+            subtitle = "Pulitzer & acclaimed literary works",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:pulitzer_prize&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "nobel_laureates",
+            title = "Nobel Prize Literature",
+            subtitle = "Works associated with Nobel laureates",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:nobel_prize&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "booker_prize",
+            title = "Booker Prize Picks",
+            subtitle = "Critically acclaimed literary fiction",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:booker_prize&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "hugo_nebula",
+            title = "Hugo & Nebula Sci-Fi",
+            subtitle = "Award-winning science fiction & fantasy",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:hugo_award+OR+subject:nebula_award&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "newbery_medal",
+            title = "Newbery & Kids Classics",
+            subtitle = "Award-winning easy English reads",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:newbery_medal&sort=rating&limit=30"
+        ),
+
+        // Curated Themes & Moods
+        DiscoverListDef(
+            id = "world_classics",
+            title = "World Classics",
+            subtitle = "Most translated classic literature",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:classic_literature&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "indian_literature",
+            title = "Indian Literature & Authors",
+            subtitle = "Top books from & about India",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:indian_literature+OR+subject:india_fiction&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_english_learners",
+            title = "Easy Reads & Fables",
+            subtitle = "Accessible stories great for English learners",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:fables+OR+subject:fairy_tales&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_short_stories",
+            title = "Best Short Stories",
+            subtitle = "Great bite-sized reads & collections",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:short_stories&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "must_read_nonfiction",
+            title = "Must-Read Non-Fiction",
+            subtitle = "Top-rated ideas, history & science",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:nonfiction&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_mystery_detective",
+            title = "Best Mystery & Detective",
+            subtitle = "Top-rated whodunits & crime fiction",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:detective_and_mystery_stories&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_thrillers",
+            title = "Page-Turner Thrillers",
+            subtitle = "Gripping suspense & espionage novels",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:thrillers&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_dystopian",
+            title = "Dystopian & Thought-Provoking",
+            subtitle = "Classic & modern dystopian worlds",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:dystopian_fiction+OR+subject:dystopias&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_coming_of_age",
+            title = "Coming of Age",
+            subtitle = "Unforgettable growing-up stories",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:coming_of_age&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_epic_fantasy",
+            title = "Epic Fantasy Worlds",
+            subtitle = "Highest-rated fantasy sagas & series",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:fantasy_fiction&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_biographies",
+            title = "Inspiring Biographies",
+            subtitle = "Lives of remarkable people",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:biography&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_self_improvement",
+            title = "Self-Growth & Habits",
+            subtitle = "Top-rated productivity & mindset books",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:self-improvement+OR+subject:personal_growth&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_stoicism_philosophy",
+            title = "Philosophy & Stoicism",
+            subtitle = "Timeless wisdom on life & meaning",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:stoicism+OR+subject:ancient_philosophy&sort=editions&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_psychology",
+            title = "Mind & Psychology",
+            subtitle = "Understanding human behavior & decisions",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:psychology&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_business_economics",
+            title = "Business & Money",
+            subtitle = "Investing, leadership & strategy classics",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:business+OR+subject:economics&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_science_cosmos",
+            title = "Science & Universe",
+            subtitle = "Popular science, physics & evolution",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:popular_science+OR+subject:astronomy&sort=rating&limit=30"
+        ),
+        DiscoverListDef(
+            id = "best_world_history",
+            title = "World History Picks",
+            subtitle = "Books explaining civilizations & eras",
+            group = DiscoverListGroup.RANKED_LISTS,
+            endpointPath = "/search.json?q=subject:world_history&sort=rating&limit=30"
+        )
+    )
+
+    val GENRE_LISTS: List<DiscoverListDef> = listOf(
+        genre("fiction", "Fiction", "Timeless & contemporary stories"),
+        genre("classics", "Classics", "Enduring literary masterpieces"),
+        genre("mystery", "Mystery & Thriller", "Detectives, suspense & whodunits"),
+        genre("romance", "Romance", "Love stories across eras"),
+        genre("fantasy", "Fantasy", "Magic, epics & imagined worlds"),
+        genre("science_fiction", "Science Fiction", "Space, future & speculative tales"),
+        genre("horror", "Horror", "Supernatural & chilling reads"),
+        genre("historical_fiction", "Historical Fiction", "Stories set in the past"),
+        genre("adventure", "Adventure", "Journeys, quests & exploration"),
+        genre("young_adult", "Young Adult", "Accessible coming-of-age novels"),
+        genre("short_stories", "Short Stories", "Quick, complete narratives"),
+        genre("humor", "Humor & Comedy", "Witty, lighthearted & funny reads"),
+        genre("drama", "Drama & Plays", "Stage plays & classic theatre"),
+        genre("comics", "Comics & Graphic", "Visual storytelling & graphic novels"),
+        genre("biography", "Biography", "Real lives & memoirs"),
+        genre("autobiography", "Autobiography", "First-person life stories"),
+        genre("self_help", "Self-Help", "Habits, focus & personal growth"),
+        genre("philosophy", "Philosophy", "Big questions & classic thinkers"),
+        genre("psychology", "Psychology", "Mind, behavior & decisions"),
+        genre("history", "History", "Civilizations & turning points"),
+        genre("business", "Business", "Strategy, economics & leadership"),
+        genre("finance", "Finance & Investing", "Money, wealth & markets"),
+        genre("science", "Science", "Nature, physics & discovery"),
+        genre("technology", "Technology & AI", "Computing, innovation & future"),
+        genre("health", "Health & Wellness", "Fitness, nutrition & wellbeing"),
+        genre("travel", "Travel", "Journeys, places & cultures"),
+        genre("religion", "Spirituality & Religion", "Faith, ethics & sacred texts"),
+        genre("mythology", "Mythology", "Legends, gods & folklore"),
+        genre("art", "Art & Design", "Creativity, painting & aesthetics"),
+        genre("music", "Music", "Composers, songs & culture"),
+        genre("children", "Children's & Fables", "Easy English stories & classics"),
+        genre("poetry", "Poetry", "Verse & classic collections")
+    )
+
+    private fun genre(slug: String, title: String, subtitle: String) = DiscoverListDef(
+        id = "genre_$slug",
+        title = title,
+        subtitle = subtitle,
+        group = DiscoverListGroup.GENRES,
+        endpointPath = "/subjects/$slug.json?limit=30"
+    )
+
+    private val coverLock = Any()
+    private val coverMemoryCache = object : LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
+            return size > 60
+        }
+    }
+
+    suspend fun fetchList(
+        context: Context,
+        listDef: DiscoverListDef,
+        forceRefresh: Boolean = false
+    ): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cacheDir = File(context.cacheDir, "discover_cache").apply { mkdirs() }
+            val cacheFile = File(cacheDir, "${listDef.id}.json")
+            if (!forceRefresh && cacheFile.exists()) {
+                val age = System.currentTimeMillis() - cacheFile.lastModified()
+                if (age in 0..CACHE_TTL_MS) {
+                    val cachedItems = runCatching { parseBooksJson(cacheFile.readText(Charsets.UTF_8)) }.getOrNull()
+                    if (!cachedItems.isNullOrEmpty()) return@runCatching cachedItems
+                }
+            }
+
+            val body = httpGet("$API_BASE${listDef.endpointPath}")
+            val items = parseBooksJson(body)
+            if (items.isNotEmpty()) {
+                runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
+            }
+            items
+        }
+    }
+
+    suspend fun searchBooks(query: String): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            if (encoded.isBlank()) return@runCatching emptyList()
+            val body = httpGet("$API_BASE/search.json?q=$encoded&limit=30")
+            parseBooksJson(body)
+        }
+    }
+
+    suspend fun fetchWorkDescription(workKey: String): String? = withContext(Dispatchers.IO) {
+        val cleanKey = workKey.trim().removePrefix("/")
+        if (cleanKey.isBlank()) return@withContext null
+        runCatching {
+            val body = httpGet("$API_BASE/$cleanKey.json")
+            extractDescription(body)
+        }.getOrNull()
+    }
+
+    suspend fun fetchCoverBitmap(coverUrl: String): Bitmap? = withContext(Dispatchers.IO) {
+        synchronized(coverLock) {
+            coverMemoryCache[coverUrl]?.let { return@withContext it }
+        }
+        runCatching {
+            val conn = (URL(coverUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                setRequestProperty("User-Agent", "PustakReader-Android/1.11")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (bytes.isEmpty() || bytes.size > 3 * 1024 * 1024) return@runCatching null
+                val opts = BitmapFactory.Options().apply { inSampleSize = 1 }
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                if (bmp != null) {
+                    synchronized(coverLock) { coverMemoryCache[coverUrl] = bmp }
+                }
+                bmp
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun httpGet(urlStr: String): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            requestMethod = "GET"
+            connectTimeout = 12_000
+            readTimeout = 15_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "PustakReader-Android/1.11")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("Catalog request failed (HTTP $code)")
+            }
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * Parses Open Library JSON responses for `/trending/*.json`, `/subjects/*.json`,
+     * and `/search.json` into a unified [DiscoverBookItem] list.
+     */
+    internal fun parseBooksJson(jsonText: String): List<DiscoverBookItem> {
+        val root = JSONObject(jsonText)
+        val arr = root.optJSONArray("works") ?: root.optJSONArray("docs") ?: return emptyList()
+        val seen = HashSet<String>()
+
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val title = obj.optString("title", "").trim()
+                if (title.isBlank()) continue
+
+                val key = obj.optString("key", "").trim()
+                val dedupeKey = if (key.isNotBlank()) key else title.lowercase(Locale.ROOT)
+                if (!seen.add(dedupeKey)) continue
+
+                val author = when {
+                    obj.optJSONArray("author_name")?.length() ?: 0 > 0 -> {
+                        obj.getJSONArray("author_name").optString(0, "").trim()
+                    }
+                    obj.optJSONArray("authors")?.length() ?: 0 > 0 -> {
+                        obj.getJSONArray("authors").optJSONObject(0)?.optString("name", "")?.trim().orEmpty()
+                    }
+                    else -> ""
+                }.ifBlank { "Unknown Author" }
+
+                val coverId = when {
+                    obj.has("cover_i") && !obj.isNull("cover_i") -> obj.optInt("cover_i", 0)
+                    obj.has("cover_id") && !obj.isNull("cover_id") -> obj.optInt("cover_id", 0)
+                    else -> 0
+                }.takeIf { it > 0 }
+
+                val year = obj.optInt("first_publish_year", 0).takeIf { it > 0 }
+                val editions = obj.optInt("edition_count", 0).coerceAtLeast(0)
+                val rating = if (obj.has("ratings_average") && !obj.isNull("ratings_average")) {
+                    obj.optDouble("ratings_average", 0.0).toFloat().takeIf { it > 0f }
+                } else null
+
+                val iaId = obj.optJSONArray("ia")?.let { iaArr ->
+                    if (iaArr.length() > 0) iaArr.optString(0, "").trim().takeIf { it.isNotBlank() } else null
+                }
+                val publicScan = obj.optBoolean("public_scan_b", false) ||
+                    obj.optString("ebook_access", "").equals("public", ignoreCase = true)
+
+                add(
+                    DiscoverBookItem(
+                        workKey = key,
+                        title = title,
+                        author = author,
+                        firstPublishYear = year,
+                        coverId = coverId,
+                        editionCount = editions,
+                        ratingAverage = rating,
+                        iaIdentifier = iaId,
+                        isPublicDomain = publicScan
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Resolves verified free public-domain download options for a Discover book:
+     * 1) Project Gutenberg (Gutendex) EPUB match
+     * 2) Internet Archive direct EPUB/PDF when the work is marked public domain (`ia` + `public_scan_b`)
+     */
+    suspend fun resolveDownloadSources(book: DiscoverBookItem): List<DownloadSourceOption> = withContext(Dispatchers.IO) {
+        val options = mutableListOf<DownloadSourceOption>()
+
+        // 1. Check Project Gutenberg via Gutendex
+        val gutenbergMatches = GutenbergRepository.searchClassics(query = book.title).getOrDefault(emptyList())
+        val normTitle = book.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        val matchingGutenberg = gutenbergMatches.filter { item ->
+            val gTitle = item.title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+            gTitle == normTitle || gTitle.contains(normTitle) || normTitle.contains(gTitle)
+        }.take(2)
+
+        matchingGutenberg.forEach { item ->
+            options.add(
+                DownloadSourceOption(
+                    id = "gutenberg_${item.id}",
+                    title = item.title,
+                    author = item.author,
+                    sourceLabel = "Project Gutenberg",
+                    formatLabel = "EPUB",
+                    downloadUrl = item.epubUrl
+                )
+            )
+        }
+
+        // 2. Check Internet Archive metadata when publicly downloadable
+        val iaId = book.iaIdentifier?.trim().orEmpty()
+        if (iaId.isNotBlank() && book.isPublicDomain) {
+            runCatching {
+                val metaJson = httpGet("https://archive.org/metadata/$iaId")
+                options.addAll(parseArchiveDownloadOptions(iaId, book.title, book.author, metaJson))
+            }
+        }
+
+        options
+    }
+
+    internal fun parseArchiveDownloadOptions(
+        iaId: String,
+        title: String,
+        author: String,
+        metadataJson: String
+    ): List<DownloadSourceOption> {
+        val root = JSONObject(metadataJson)
+        val files = root.optJSONArray("files") ?: return emptyList()
+        var epubName: String? = null
+        var pdfName: String? = null
+
+        for (i in 0 until files.length()) {
+            val f = files.optJSONObject(i) ?: continue
+            val name = f.optString("name", "").trim()
+            if (name.isBlank()) continue
+            val lower = name.lowercase(Locale.ROOT)
+            val isPrivate = f.optString("private", "false").equals("true", ignoreCase = true)
+            if (isPrivate) continue
+            if (epubName == null && lower.endsWith(".epub")) epubName = name
+            if (pdfName == null && lower.endsWith(".pdf") && !lower.contains("_encrypted")) pdfName = name
+        }
+
+        return buildList {
+            if (epubName != null) {
+                val encoded = URLEncoder.encode(epubName, "UTF-8").replace("+", "%20")
+                add(
+                    DownloadSourceOption(
+                        id = "ia_epub_$iaId",
+                        title = title,
+                        author = author,
+                        sourceLabel = "Internet Archive",
+                        formatLabel = "EPUB",
+                        downloadUrl = "https://archive.org/download/$iaId/$encoded"
+                    )
+                )
+            }
+            if (pdfName != null) {
+                val encoded = URLEncoder.encode(pdfName, "UTF-8").replace("+", "%20")
+                add(
+                    DownloadSourceOption(
+                        id = "ia_pdf_$iaId",
+                        title = title,
+                        author = author,
+                        sourceLabel = "Internet Archive",
+                        formatLabel = "PDF",
+                        downloadUrl = "https://archive.org/download/$iaId/$encoded"
+                    )
+                )
+            }
+        }
+    }
+
+    internal fun extractDescription(workJson: String): String? {
+        val root = JSONObject(workJson)
+        val raw = when {
+            !root.has("description") || root.isNull("description") -> return null
+            root.optJSONObject("description") != null -> root.getJSONObject("description").optString("value", "")
+            else -> root.optString("description", "")
+        }
+        return raw
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .takeIf { it.isNotBlank() }
+    }
+}

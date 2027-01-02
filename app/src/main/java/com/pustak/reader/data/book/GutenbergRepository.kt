@@ -25,14 +25,28 @@ object GutenbergRepository {
 
     private const val API_BASE = "https://gutendex.com/books/"
 
-    suspend fun searchClassics(query: String): Result<List<ClassicBookItem>> = withContext(Dispatchers.IO) {
+    suspend fun searchClassics(
+        query: String,
+        topic: String = "",
+        authorYearStart: Int? = null,
+        authorYearEnd: Int? = null
+    ): Result<List<ClassicBookItem>> = withContext(Dispatchers.IO) {
         runCatching {
-            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            val urlStr = if (encoded.isBlank()) {
-                "${API_BASE}?languages=en&mime_type=application/epub+zip&sort=popular"
-            } else {
-                "${API_BASE}?languages=en&mime_type=application/epub+zip&search=$encoded"
-            }
+            val params = buildList {
+                add("languages=en")
+                add("mime_type=application/epub+zip")
+                val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
+                val encodedTopic = URLEncoder.encode(topic.trim(), "UTF-8")
+                if (encodedQuery.isNotBlank()) {
+                    add("search=$encodedQuery")
+                } else {
+                    add("sort=popular")
+                }
+                if (encodedTopic.isNotBlank()) add("topic=$encodedTopic")
+                if (authorYearStart != null) add("author_year_start=$authorYearStart")
+                if (authorYearEnd != null) add("author_year_end=$authorYearEnd")
+            }.joinToString("&")
+            val urlStr = "${API_BASE}?$params"
 
             val body = openFollowingRedirects(urlStr, accept = "application/json", connectMs = 10_000, readMs = 12_000) { conn ->
                 conn.useBodyOrThrow()
