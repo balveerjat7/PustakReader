@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,7 +73,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,6 +148,7 @@ fun DiscoverScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val downloadTasks by BookDownloadManager.tasks.collectAsState()
     val tasksById = remember(downloadTasks) { downloadTasks.associateBy { it.id } }
     val activeDownloadCount = remember(downloadTasks) { downloadTasks.count { it.isActive } }
@@ -156,14 +160,17 @@ fun DiscoverScreen(
     var activeSearchTerm by remember { mutableStateOf("") }
     var freeOnlyFilter by remember { mutableStateOf(false) }
 
-    var selectedRankedList by remember { mutableStateOf(OpenLibraryDiscoverRepository.RANKED_LISTS.first()) }
-    var selectedGenreList by remember { mutableStateOf(OpenLibraryDiscoverRepository.GENRE_LISTS.first()) }
+    var openedRankedList by remember { mutableStateOf<DiscoverListDef?>(null) }
+    var openedGenreList by remember { mutableStateOf<DiscoverListDef?>(null) }
     var selectedFreeSource by remember { mutableStateOf(FreeCatalogSource.GUTENBERG) }
     var selectedFreeTopic by remember { mutableStateOf(FREE_EPUB_TOPICS.first()) }
     var freeSearchQuery by remember { mutableStateOf("") }
 
     var discoverItems by remember { mutableStateOf<List<DiscoverBookItem>>(emptyList()) }
     var isLoadingDiscover by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var currentPage by remember { mutableIntStateOf(1) }
+    var hasMorePages by remember { mutableStateOf(false) }
     var discoverError by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
 
@@ -173,25 +180,85 @@ fun DiscoverScreen(
 
     var selectedBookDetail by remember { mutableStateOf<DiscoverBookItem?>(null) }
 
-    val activeListDef: DiscoverListDef = if (selectedTab == 0) selectedRankedList else selectedGenreList
+    val openedListDef: DiscoverListDef? = if (selectedTab == 0) openedRankedList else if (selectedTab == 1) openedGenreList else null
+    val isViewingBooks = selectedTab < 2 && (activeSearchTerm.isNotBlank() || openedListDef != null)
+
+    BackHandler(enabled = isViewingBooks) {
+        if (activeSearchTerm.isNotBlank()) {
+            searchQuery = ""
+            activeSearchTerm = ""
+        } else if (selectedTab == 0) {
+            openedRankedList = null
+        } else if (selectedTab == 1) {
+            openedGenreList = null
+        }
+        discoverItems = emptyList()
+        discoverError = null
+        currentPage = 1
+        hasMorePages = false
+    }
+
     val visibleDiscoverItems = remember(discoverItems, freeOnlyFilter) {
         if (freeOnlyFilter) discoverItems.filter { it.isPublicDomain } else discoverItems
     }
 
-    LaunchedEffect(selectedTab, activeListDef.id, activeSearchTerm, refreshNonce) {
+    LaunchedEffect(selectedTab, openedListDef?.id, activeSearchTerm, refreshNonce) {
         if (selectedTab >= 2) return@LaunchedEffect
+        val listDef = openedListDef
+        if (activeSearchTerm.isBlank() && listDef == null) {
+            discoverItems = emptyList()
+            discoverError = null
+            currentPage = 1
+            hasMorePages = false
+            return@LaunchedEffect
+        }
         isLoadingDiscover = true
+        isLoadingMore = false
         discoverError = null
+        currentPage = 1
+        hasMorePages = false
         val force = refreshNonce > 0
         val result = if (activeSearchTerm.isNotBlank()) {
-            OpenLibraryDiscoverRepository.searchBooks(activeSearchTerm)
+            OpenLibraryDiscoverRepository.searchBooks(activeSearchTerm, page = 1)
         } else {
-            OpenLibraryDiscoverRepository.fetchList(context, activeListDef, forceRefresh = force)
+            OpenLibraryDiscoverRepository.fetchList(context, listDef!!, page = 1, forceRefresh = force)
         }
         result
-            .onSuccess { discoverItems = it }
+            .onSuccess { items ->
+                discoverItems = items
+                hasMorePages = items.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
+            }
             .onFailure { discoverError = it.message ?: "Could not load catalog. Check internet connection." }
         isLoadingDiscover = false
+    }
+
+    fun loadMoreDiscoverBooks() {
+        if (isLoadingDiscover || isLoadingMore || !hasMorePages) return
+        val listDef = openedListDef
+        if (activeSearchTerm.isBlank() && listDef == null) return
+        val nextPage = currentPage + 1
+        isLoadingMore = true
+        scope.launch {
+            val result = if (activeSearchTerm.isNotBlank()) {
+                OpenLibraryDiscoverRepository.searchBooks(activeSearchTerm, page = nextPage)
+            } else {
+                OpenLibraryDiscoverRepository.fetchList(context, listDef!!, page = nextPage)
+            }
+            result.onSuccess { more ->
+                val seen = discoverItems.mapTo(HashSet()) { it.workKey.ifBlank { "${it.title}_${it.author}" } }
+                val fresh = more.filter { seen.add(it.workKey.ifBlank { "${it.title}_${it.author}" }) }
+                if (fresh.isNotEmpty()) {
+                    discoverItems = discoverItems + fresh
+                    currentPage = nextPage
+                    hasMorePages = more.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
+                } else {
+                    hasMorePages = false
+                }
+            }.onFailure {
+                Toast.makeText(context, it.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
+            }
+            isLoadingMore = false
+        }
     }
 
     LaunchedEffect(selectedTab, selectedFreeSource, selectedFreeTopic, freeSearchQuery, refreshNonce) {
@@ -380,177 +447,243 @@ fun DiscoverScreen(
                 } else {
                     OpenLibraryDiscoverRepository.GENRE_LISTS
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = freeOnlyFilter,
-                        onClick = { freeOnlyFilter = !freeOnlyFilter },
-                        label = { Text("Free Only", maxLines = 1, fontWeight = FontWeight.SemiBold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF2E7D32).copy(alpha = 0.16f),
-                            selectedLabelColor = Color(0xFF1B5E20)
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = freeOnlyFilter,
-                            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            selectedBorderColor = Color(0xFF2E7D32).copy(alpha = 0.45f)
-                        )
+
+                if (!isViewingBooks) {
+                    // Vertical Lists / Genres directory (tap any row to open its full book catalog)
+                    Text(
+                        text = if (selectedTab == 0) {
+                            "${defs.size} curated live lists · Tap any list to browse books"
+                        } else {
+                            "${defs.size} genres · Tap any genre to browse books"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
-                    defs.forEach { def ->
-                        val isSelected = activeSearchTerm.isBlank() && activeListDef.id == def.id
-                        FilterChip(
-                            selected = isSelected,
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(defs, key = { it.id }) { def ->
+                            DiscoverCategoryCard(
+                                def = def,
+                                onClick = {
+                                    activeSearchTerm = ""
+                                    freeOnlyFilter = false
+                                    if (selectedTab == 0) openedRankedList = def else openedGenreList = def
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    // Opened List / Genre / Search header + paginated books
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
                             onClick = {
-                                activeSearchTerm = ""
-                                if (selectedTab == 0) selectedRankedList = def else selectedGenreList = def
-                            },
-                            label = { Text(def.title, maxLines = 1) },
+                                if (activeSearchTerm.isNotBlank()) {
+                                    searchQuery = ""
+                                    activeSearchTerm = ""
+                                } else if (selectedTab == 0) {
+                                    openedRankedList = null
+                                } else {
+                                    openedGenreList = null
+                                }
+                                discoverItems = emptyList()
+                                discoverError = null
+                                currentPage = 1
+                                hasMorePages = false
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to lists")
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (activeSearchTerm.isNotBlank()) {
+                                    "Search: \"$activeSearchTerm\""
+                                } else openedListDef?.title.orEmpty(),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val countNote = if (freeOnlyFilter) {
+                                "${visibleDiscoverItems.size} free public-domain books"
+                            } else if (discoverItems.isNotEmpty()) {
+                                "${discoverItems.size}${if (hasMorePages) "+" else ""} books loaded · Green = free"
+                            } else {
+                                openedListDef?.subtitle ?: "Live results from Open Library"
+                            }
+                            Text(
+                                text = countNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        FilterChip(
+                            selected = freeOnlyFilter,
+                            onClick = { freeOnlyFilter = !freeOnlyFilter },
+                            label = { Text("Free", maxLines = 1, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFF2E7D32).copy(alpha = 0.16f),
+                                selectedLabelColor = Color(0xFF1B5E20)
+                            ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
-                                selected = isSelected,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                            )
+                                selected = freeOnlyFilter,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                selectedBorderColor = Color(0xFF2E7D32).copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.padding(end = 8.dp)
                         )
                     }
-                }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (activeSearchTerm.isNotBlank()) {
-                                "Search: \"$activeSearchTerm\""
-                            } else activeListDef.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        val countNote = if (freeOnlyFilter) {
-                            "${visibleDiscoverItems.size} free public-domain books"
-                        } else if (activeSearchTerm.isNotBlank()) {
-                            "${visibleDiscoverItems.size} results · Green badge = downloadable"
-                        } else {
-                            "${activeListDef.subtitle} · Green = free download"
-                        }
-                        Text(
-                            text = countNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                when {
-                    isLoadingDiscover -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator()
-                                Text(
-                                    text = "Loading live catalog…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    discoverError != null -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                )
-                            ) {
+                    when {
+                        isLoadingDiscover -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Column(
-                                    modifier = Modifier.padding(20.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
+                                    CircularProgressIndicator()
                                     Text(
-                                        text = discoverError!!,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        textAlign = TextAlign.Center,
-                                        style = MaterialTheme.typography.bodyMedium
+                                        text = "Loading books…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        discoverError != null -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                        Text(
+                                            text = discoverError!!,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { refreshNonce++ }) {
+                                                Text("Retry")
+                                            }
+                                            OutlinedButton(onClick = { selectedTab = 2 }) {
+                                                Text("Browse Free")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        visibleDiscoverItems.isEmpty() -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = if (freeOnlyFilter) {
+                                            "No public-domain books loaded yet on this page. Tap Load More or open the Free tab."
+                                        } else {
+                                            "No books found for this list right now."
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(onClick = { refreshNonce++ }) {
-                                            Text("Retry")
+                                        if (freeOnlyFilter) {
+                                            OutlinedButton(onClick = { freeOnlyFilter = false }) {
+                                                Text("Show All")
+                                            }
                                         }
-                                        OutlinedButton(onClick = { selectedTab = 2 }) {
-                                            Text("Browse Free")
+                                        if (hasMorePages) {
+                                            Button(onClick = { loadMoreDiscoverBooks() }) {
+                                                Text("Load More")
+                                            }
+                                        } else {
+                                            Button(onClick = { selectedTab = 2 }) {
+                                                Text("Open Free Tab")
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    visibleDiscoverItems.isEmpty() -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                        else -> {
+                            LazyColumn(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                Text(
-                                    text = if (freeOnlyFilter) {
-                                        "No public-domain downloads in this list. Switch to the Free tab for 70,000+ ready EPUBs."
-                                    } else {
-                                        "No books found for this list right now."
-                                    },
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                if (freeOnlyFilter) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = { freeOnlyFilter = false }) {
-                                            Text("Show All")
-                                        }
-                                        Button(onClick = { selectedTab = 2 }) {
-                                            Text("Open Free Tab")
+                                items(visibleDiscoverItems, key = { it.workKey.ifBlank { "${it.title}_${it.author}" } }) { item ->
+                                    DiscoverBookRow(
+                                        item = item,
+                                        onClick = { selectedBookDetail = item }
+                                    )
+                                }
+                                if (hasMorePages || isLoadingMore) {
+                                    item(key = "load_more_footer") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isLoadingMore) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                    Text(
+                                                        "Loading more books…",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            } else {
+                                                OutlinedButton(
+                                                    onClick = { loadMoreDiscoverBooks() },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text("Load More Books (${discoverItems.size} loaded)")
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
-                    else -> {
-                        LazyColumn(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(visibleDiscoverItems, key = { it.workKey.ifBlank { "${it.title}_${it.author}" } }) { item ->
-                                DiscoverBookRow(
-                                    item = item,
-                                    onClick = { selectedBookDetail = item }
-                                )
                             }
                         }
                     }
@@ -957,6 +1090,77 @@ private fun FreeClassicDownloadCard(
                     color = MaterialTheme.colorScheme.error
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverCategoryCard(
+    def: DiscoverListDef,
+    onClick: () -> Unit
+) {
+    val palette = listOf(
+        Color(0xFF4A6B5D),
+        Color(0xFF6B4E3D),
+        Color(0xFF3E5673),
+        Color(0xFF6C4A6E),
+        Color(0xFF7A5B32),
+        Color(0xFF2E6B62)
+    )
+    val accent = palette[abs(def.id.hashCode()) % palette.size]
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = def.title.firstOrNull()?.uppercase() ?: "L",
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = def.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = def.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = "Open list",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }

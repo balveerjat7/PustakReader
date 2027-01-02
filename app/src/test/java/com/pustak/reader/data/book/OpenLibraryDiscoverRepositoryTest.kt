@@ -102,4 +102,32 @@ class OpenLibraryDiscoverRepositoryTest {
         assertEquals("2 KB", BookDownloadManager.formatBytes(2048L))
         assertEquals("1.5 MB", BookDownloadManager.formatBytes((1.5 * 1024 * 1024).toLong()))
     }
+
+    @Test
+    fun buildPaginatedEndpoint_handlesSearchSubjectsAndTrending() {
+        assertEquals(
+            "/search.json?q=subject:classics&sort=rating&limit=50&page=2",
+            OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+                "/search.json?q=subject:classics&sort=rating&limit=30",
+                page = 2,
+                pageSize = 50
+            )
+        )
+        assertEquals(
+            "/subjects/fiction.json?limit=50&offset=50",
+            OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+                "/subjects/fiction.json?limit=30",
+                page = 2,
+                pageSize = 50
+            )
+        )
+        assertEquals(
+            "/trending/forever.json?limit=50&offset=0",
+            OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+                "/trending/forever.json?limit=30",
+                page = 1,
+                pageSize = 50
+            )
+        )
+    }
 }

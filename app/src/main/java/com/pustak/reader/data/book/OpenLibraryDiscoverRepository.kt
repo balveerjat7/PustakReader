@@ -385,14 +385,35 @@ object OpenLibraryDiscoverRepository {
         }
     }
 
+    const val PAGE_SIZE = 50
+
+    /**
+     * Converts any Open Library list/genre endpoint path into a paginated URL with a larger
+     * page size so users can browse hundreds of books instead of a small 10–30 item slice.
+     */
+    internal fun buildPaginatedEndpoint(endpointPath: String, page: Int, pageSize: Int = PAGE_SIZE): String {
+        val safePage = page.coerceAtLeast(1)
+        val safeSize = pageSize.coerceIn(10, 100)
+        val base = endpointPath.replace(Regex("limit=\\d+"), "limit=$safeSize")
+        val withLimit = if (base.contains("limit=")) base else {
+            if (base.contains("?")) "$base&limit=$safeSize" else "$base?limit=$safeSize"
+        }
+        return when {
+            withLimit.startsWith("/search.json") -> "$withLimit&page=$safePage"
+            else -> "$withLimit&offset=${(safePage - 1) * safeSize}"
+        }
+    }
+
     suspend fun fetchList(
         context: Context,
         listDef: DiscoverListDef,
+        page: Int = 1,
         forceRefresh: Boolean = false
     ): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
         runCatching {
+            val safePage = page.coerceAtLeast(1)
             val cacheDir = File(context.cacheDir, "discover_cache").apply { mkdirs() }
-            val cacheFile = File(cacheDir, "${listDef.id}.json")
+            val cacheFile = File(cacheDir, "${listDef.id}_p${safePage}.json")
             if (!forceRefresh && cacheFile.exists()) {
                 val age = System.currentTimeMillis() - cacheFile.lastModified()
                 if (age in 0..CACHE_TTL_MS) {
@@ -401,7 +422,8 @@ object OpenLibraryDiscoverRepository {
                 }
             }
 
-            val body = httpGet("$API_BASE${listDef.endpointPath}")
+            val path = buildPaginatedEndpoint(listDef.endpointPath, page = safePage, pageSize = PAGE_SIZE)
+            val body = httpGet("$API_BASE$path")
             val items = parseBooksJson(body)
             if (items.isNotEmpty()) {
                 runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
@@ -410,11 +432,12 @@ object OpenLibraryDiscoverRepository {
         }
     }
 
-    suspend fun searchBooks(query: String): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
+    suspend fun searchBooks(query: String, page: Int = 1): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
             if (encoded.isBlank()) return@runCatching emptyList()
-            val body = httpGet("$API_BASE/search.json?q=$encoded&limit=30")
+            val safePage = page.coerceAtLeast(1)
+            val body = httpGet("$API_BASE/search.json?q=$encoded&limit=$PAGE_SIZE&page=$safePage")
             parseBooksJson(body)
         }
     }
