@@ -14,71 +14,258 @@ data class ClassicBookItem(
     val title: String,
     val author: String,
     val epubUrl: String,
-    val downloadCount: Int
+    val downloadCount: Int,
+    val coverUrl: String? = null,
+    val sourceLabel: String = "Project Gutenberg"
 )
 
+enum class FreeCatalogSource(val label: String) {
+    GUTENBERG("Gutenberg"),
+    STANDARD_EBOOKS("Standard Ebooks")
+}
+
 /**
- * Fetches free public-domain English classics (Project Gutenberg via Gutendex JSON API)
- * and downloads EPUB files directly into a temp cache file for instant import.
+ * Fetches free public-domain English books with reliable multi-source fallback:
+ * 1) Project Gutenberg direct OPDS (fast, official) & Gutendex JSON API fallback
+ * 2) Standard Ebooks OPDS (beautifully formatted, modern typography & covers)
+ * Results are cached on disk for 24 hours for instant opening.
  */
 object GutenbergRepository {
 
     private const val API_BASE = "https://gutendex.com/books/"
+    private const val GUTENBERG_OPDS_BASE = "https://www.gutenberg.org/ebooks/search.opds/"
+    private const val STANDARD_EBOOKS_OPDS_ALL = "https://standardebooks.org/feeds/opds/all"
+    private const val STANDARD_EBOOKS_OPDS_NEW = "https://standardebooks.org/feeds/opds/new-releases"
+    private const val CACHE_TTL_MS = 24L * 60L * 60L * 1000L
 
     suspend fun searchClassics(
         query: String,
         topic: String = "",
         authorYearStart: Int? = null,
-        authorYearEnd: Int? = null
+        authorYearEnd: Int? = null,
+        context: Context? = null,
+        forceRefresh: Boolean = false
     ): Result<List<ClassicBookItem>> = withContext(Dispatchers.IO) {
         runCatching {
-            val params = buildList {
-                add("languages=en")
-                add("mime_type=application/epub+zip")
-                val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8")
-                val encodedTopic = URLEncoder.encode(topic.trim(), "UTF-8")
-                if (encodedQuery.isNotBlank()) {
-                    add("search=$encodedQuery")
-                } else {
-                    add("sort=popular")
-                }
-                if (encodedTopic.isNotBlank()) add("topic=$encodedTopic")
-                if (authorYearStart != null) add("author_year_start=$authorYearStart")
-                if (authorYearEnd != null) add("author_year_end=$authorYearEnd")
-            }.joinToString("&")
-            val urlStr = "${API_BASE}?$params"
-
-            val body = openFollowingRedirects(urlStr, accept = "application/json", connectMs = 10_000, readMs = 12_000) { conn ->
-                conn.useBodyOrThrow()
+            val trimmedQuery = query.trim()
+            val trimmedTopic = topic.trim()
+            val cacheKey = "gutenberg_${trimmedQuery}_${trimmedTopic}_${authorYearStart ?: ""}_${authorYearEnd ?: ""}"
+                .lowercase().replace(Regex("[^a-z0-9_]+"), "_").take(64)
+            val cacheFile = context?.let {
+                File(File(it.cacheDir, "free_catalog_cache").apply { mkdirs() }, "$cacheKey.json")
             }
-            val json = JSONObject(body)
-            val results = json.optJSONArray("results") ?: return@runCatching emptyList()
 
-            buildList {
-                for (i in 0 until results.length().coerceAtMost(20)) {
-                    val item = results.getJSONObject(i)
-                    val formats = item.optJSONObject("formats") ?: continue
-                    val rawUrl = formats.optString("application/epub+zip")
-                    val epubUrl = rawUrl
-                        .replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
-                        .takeIf { it.startsWith("https://", ignoreCase = true) } ?: continue
-
-                    val authorsArr = item.optJSONArray("authors")
-                    val authorName = if (authorsArr != null && authorsArr.length() > 0) {
-                        authorsArr.getJSONObject(0).optString("name", "Classic Author")
-                    } else "Classic Author"
-
-                    val title = item.optString("title", "Untitled Classic").trim()
-                    add(
-                        ClassicBookItem(
-                            id = item.optInt("id", i),
-                            title = title,
-                            author = authorName,
-                            epubUrl = epubUrl,
-                            downloadCount = item.optInt("download_count", 0)
-                        )
-                    )
+            if (!forceRefresh && cacheFile != null && cacheFile.exists()) {
+                val age = System.currentTimeMillis() - cacheFile.lastModified()
+                if (age in 0..CACHE_TTL_MS) {
+                    val cached = runCatching { readCacheJson(cacheFile.readText(Charsets.UTF_8)) }.getOrNull()
+                    if (!cached.isNullOrEmpty()) return@runCatching cached
                 }
+            }
+
+            var items: List<ClassicBookItem> = emptyList()
+            var lastError: Throwable? = null
+
+            // Primary fast source: direct Project Gutenberg OPDS when no author year filter is requested
+            if (authorYearStart == null && authorYearEnd == null) {
+                val opdsQuery = buildList {
+                    if (trimmedQuery.isNotBlank()) add(trimmedQuery)
+                    if (trimmedTopic.isNotBlank()) add(trimmedTopic)
+                }.joinToString(" ").trim()
+                val opdsUrl = if (opdsQuery.isNotBlank()) {
+                    "${GUTENBERG_OPDS_BASE}?sort_order=downloads&query=${URLEncoder.encode(opdsQuery, "UTF-8")}"
+                } else {
+                    "${GUTENBERG_OPDS_BASE}?sort_order=downloads"
+                }
+                val opdsRes = OpdsRepository.fetchFeed(opdsUrl)
+                opdsRes.onSuccess { feed ->
+                    items = mapOpdsFeedToClassics(feed, defaultSource = "Project Gutenberg")
+                }.onFailure {
+                    lastError = it
+                }
+            }
+
+            // Secondary source: Gutendex JSON API (also used for century/year filters)
+            if (items.isEmpty()) {
+                val gutendexRes = runCatching {
+                    val params = buildList {
+                        add("languages=en")
+                        add("mime_type=application/epub+zip")
+                        val encodedQuery = URLEncoder.encode(trimmedQuery, "UTF-8")
+                        val encodedTopic = URLEncoder.encode(trimmedTopic, "UTF-8")
+                        if (encodedQuery.isNotBlank()) {
+                            add("search=$encodedQuery")
+                        } else {
+                            add("sort=popular")
+                        }
+                        if (encodedTopic.isNotBlank()) add("topic=$encodedTopic")
+                        if (authorYearStart != null) add("author_year_start=$authorYearStart")
+                        if (authorYearEnd != null) add("author_year_end=$authorYearEnd")
+                    }.joinToString("&")
+                    val urlStr = "${API_BASE}?$params"
+                    val body = openFollowingRedirects(urlStr, accept = "application/json", connectMs = 8_000, readMs = 10_000) { conn ->
+                        conn.useBodyOrThrow()
+                    }
+                    parseGutendexJson(body)
+                }
+                gutendexRes.onSuccess { items = it }.onFailure { lastError = it }
+            }
+
+            if (items.isEmpty() && lastError != null) {
+                // If we have a stale cache, return it instead of a hard failure
+                val stale = cacheFile?.takeIf { it.exists() }?.let {
+                    runCatching { readCacheJson(it.readText(Charsets.UTF_8)) }.getOrNull()
+                }
+                if (!stale.isNullOrEmpty()) return@runCatching stale
+                throw lastError!!
+            }
+
+            if (items.isNotEmpty() && cacheFile != null) {
+                runCatching { cacheFile.writeText(writeCacheJson(items), Charsets.UTF_8) }
+            }
+            items
+        }
+    }
+
+    suspend fun fetchStandardEbooks(
+        query: String = "",
+        context: Context? = null,
+        forceRefresh: Boolean = false
+    ): Result<List<ClassicBookItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = query.trim()
+            val cacheFile = context?.let {
+                File(File(it.cacheDir, "free_catalog_cache").apply { mkdirs() }, "standard_ebooks_all.json")
+            }
+
+            var allItems: List<ClassicBookItem> = emptyList()
+            if (!forceRefresh && cacheFile != null && cacheFile.exists()) {
+                val age = System.currentTimeMillis() - cacheFile.lastModified()
+                if (age in 0..CACHE_TTL_MS) {
+                    val cached = runCatching { readCacheJson(cacheFile.readText(Charsets.UTF_8)) }.getOrNull()
+                    if (!cached.isNullOrEmpty()) allItems = cached
+                }
+            }
+
+            if (allItems.isEmpty()) {
+                val feed = OpdsRepository.fetchFeed(STANDARD_EBOOKS_OPDS_NEW).getOrElse {
+                    OpdsRepository.fetchFeed(STANDARD_EBOOKS_OPDS_ALL).getOrThrow()
+                }
+                allItems = mapOpdsFeedToClassics(feed, defaultSource = "Standard Ebooks")
+                if (allItems.isNotEmpty() && cacheFile != null) {
+                    runCatching { cacheFile.writeText(writeCacheJson(allItems), Charsets.UTF_8) }
+                }
+            }
+
+            if (trimmed.isBlank()) {
+                allItems.take(40)
+            } else {
+                val needle = trimmed.lowercase()
+                allItems.filter {
+                    it.title.lowercase().contains(needle) || it.author.lowercase().contains(needle)
+                }.take(40)
+            }
+        }
+    }
+
+    internal fun parseGutendexJson(body: String): List<ClassicBookItem> {
+        val json = JSONObject(body)
+        val results = json.optJSONArray("results") ?: return emptyList()
+        return buildList {
+            for (i in 0 until results.length().coerceAtMost(24)) {
+                val item = results.getJSONObject(i)
+                val formats = item.optJSONObject("formats") ?: continue
+                val rawUrl = formats.optString("application/epub+zip")
+                val epubUrl = rawUrl
+                    .replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                    .takeIf { it.startsWith("https://", ignoreCase = true) } ?: continue
+
+                val coverUrl = formats.optString("image/jpeg")
+                    .replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                    .takeIf { it.startsWith("https://", ignoreCase = true) }
+
+                val authorsArr = item.optJSONArray("authors")
+                val authorName = if (authorsArr != null && authorsArr.length() > 0) {
+                    authorsArr.getJSONObject(0).optString("name", "Classic Author")
+                } else "Classic Author"
+
+                val title = item.optString("title", "Untitled Classic").trim()
+                add(
+                    ClassicBookItem(
+                        id = item.optInt("id", i),
+                        title = title,
+                        author = authorName,
+                        epubUrl = epubUrl,
+                        downloadCount = item.optInt("download_count", 0),
+                        coverUrl = coverUrl,
+                        sourceLabel = "Project Gutenberg"
+                    )
+                )
+            }
+        }
+    }
+
+    internal fun mapOpdsFeedToClassics(feed: OpdsFeed, defaultSource: String): List<ClassicBookItem> {
+        return feed.entries.mapNotNull { entry ->
+            val epubLink = entry.acquisitionLinks.firstOrNull { it.formatLabel == "EPUB" }?.href
+                ?.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: return@mapNotNull null
+
+            val numericId = Regex("/(\\d+)(?:[^0-9]|$)").find(entry.id)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("ebooks/(\\d+)").find(epubLink)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: kotlin.math.abs(epubLink.hashCode())
+
+            val cover = entry.coverUrl
+                ?.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+
+            ClassicBookItem(
+                id = numericId,
+                title = entry.title.trim(),
+                author = entry.author.ifBlank { "Classic Author" },
+                epubUrl = epubLink,
+                downloadCount = 0,
+                coverUrl = cover,
+                sourceLabel = defaultSource
+            )
+        }.take(40)
+    }
+
+    private fun writeCacheJson(items: List<ClassicBookItem>): String {
+        val arr = org.json.JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("title", item.title)
+                    .put("author", item.author)
+                    .put("epubUrl", item.epubUrl)
+                    .put("downloadCount", item.downloadCount)
+                    .put("coverUrl", item.coverUrl ?: "")
+                    .put("sourceLabel", item.sourceLabel)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun readCacheJson(text: String): List<ClassicBookItem> {
+        val arr = org.json.JSONArray(text)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("epubUrl").takeIf { it.startsWith("https://", ignoreCase = true) } ?: continue
+                add(
+                    ClassicBookItem(
+                        id = o.optInt("id", i),
+                        title = o.optString("title", "Untitled"),
+                        author = o.optString("author", "Classic Author"),
+                        epubUrl = url,
+                        downloadCount = o.optInt("downloadCount", 0),
+                        coverUrl = o.optString("coverUrl").takeIf { it.startsWith("https://", ignoreCase = true) },
+                        sourceLabel = o.optString("sourceLabel", "Project Gutenberg")
+                    )
+                )
             }
         }
     }

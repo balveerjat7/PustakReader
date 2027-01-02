@@ -4,12 +4,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Locale
 
 enum class DiscoverListGroup(val label: String) {
@@ -375,9 +378,10 @@ object OpenLibraryDiscoverRepository {
     )
 
     private val coverLock = Any()
-    private val coverMemoryCache = object : LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+    private val coverSemaphore = Semaphore(4)
+    private val coverMemoryCache = object : LinkedHashMap<String, Bitmap>(80, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
-            return size > 60
+            return size > 80
         }
     }
 
@@ -424,31 +428,72 @@ object OpenLibraryDiscoverRepository {
         }.getOrNull()
     }
 
-    suspend fun fetchCoverBitmap(coverUrl: String): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun fetchCoverBitmap(coverUrl: String, context: Context? = null): Bitmap? = withContext(Dispatchers.IO) {
         synchronized(coverLock) {
             coverMemoryCache[coverUrl]?.let { return@withContext it }
         }
-        runCatching {
-            val conn = (URL(coverUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 8_000
-                readTimeout = 10_000
-                setRequestProperty("User-Agent", "PustakReader-Android/1.11")
+
+        val diskFile = context?.let { ctx ->
+            val dir = File(ctx.cacheDir, "discover_covers").apply { mkdirs() }
+            val key = MessageDigest.getInstance("SHA-256")
+                .digest(coverUrl.toByteArray(Charsets.UTF_8))
+                .take(12)
+                .joinToString("") { "%02x".format(it) }
+            File(dir, "$key.img")
+        }
+
+        if (diskFile != null && diskFile.exists() && diskFile.length() > 256L) {
+            val cachedBmp = runCatching { BitmapFactory.decodeFile(diskFile.absolutePath) }.getOrNull()
+            if (cachedBmp != null) {
+                synchronized(coverLock) { coverMemoryCache[coverUrl] = cachedBmp }
+                return@withContext cachedBmp
             }
-            try {
-                if (conn.responseCode !in 200..299) return@runCatching null
-                val bytes = conn.inputStream.use { it.readBytes() }
-                if (bytes.isEmpty() || bytes.size > 3 * 1024 * 1024) return@runCatching null
-                val opts = BitmapFactory.Options().apply { inSampleSize = 1 }
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        }
+
+        coverSemaphore.withPermit {
+            synchronized(coverLock) {
+                coverMemoryCache[coverUrl]?.let { return@withPermit it }
+            }
+            runCatching {
+                val bytes = downloadCoverBytesFollowingRedirects(coverUrl) ?: return@runCatching null
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 if (bmp != null) {
                     synchronized(coverLock) { coverMemoryCache[coverUrl] = bmp }
+                    diskFile?.let { runCatching { it.writeBytes(bytes) } }
                 }
                 bmp
-            } finally {
-                conn.disconnect()
+            }.getOrNull()
+        }
+    }
+
+    private fun downloadCoverBytesFollowingRedirects(startUrl: String): ByteArray? {
+        var currentUrl = startUrl.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+        repeat(4) {
+            val parsed = URL(currentUrl)
+            if (!parsed.protocol.equals("https", ignoreCase = true)) return null
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                setRequestProperty("User-Agent", "PustakReader-Android/1.14")
             }
-        }.getOrNull()
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) return null
+                currentUrl = URL(parsed, loc).toString()
+            } else {
+                try {
+                    if (code !in 200..299) return null
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    return bytes.takeIf { it.size in 256..(3 * 1024 * 1024) }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }
+        return null
     }
 
     private fun httpGet(urlStr: String): String {

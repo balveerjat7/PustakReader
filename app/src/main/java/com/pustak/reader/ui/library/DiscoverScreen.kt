@@ -31,9 +31,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -45,6 +47,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -91,6 +95,7 @@ import com.pustak.reader.data.book.DiscoverListDef
 import com.pustak.reader.data.book.DownloadSourceOption
 import com.pustak.reader.data.book.DownloadStatus
 import com.pustak.reader.data.book.DownloadTask
+import com.pustak.reader.data.book.FreeCatalogSource
 import com.pustak.reader.data.book.GutenbergRepository
 import com.pustak.reader.data.book.OpenLibraryDiscoverRepository
 import com.pustak.reader.data.prefs.CustomBookServer
@@ -133,6 +138,7 @@ private val FREE_EPUB_TOPICS = listOf(
 fun DiscoverScreen(
     bookImporter: BookImporter,
     customBookServers: List<CustomBookServer> = emptyList(),
+    initialTab: Int = 0,
     onAddBookServer: (CustomBookServer) -> Unit = {},
     onRemoveBookServer: (String) -> Unit = {},
     onOpenBookById: (Long) -> Unit,
@@ -145,12 +151,14 @@ fun DiscoverScreen(
 
     var showDownloadsSheet by remember { mutableStateOf(false) }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Lists, 1=Genres, 2=Free EPUBs, 3=Servers
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) } // 0=Lists, 1=Genres, 2=Free, 3=Servers
     var searchQuery by remember { mutableStateOf("") }
     var activeSearchTerm by remember { mutableStateOf("") }
+    var freeOnlyFilter by remember { mutableStateOf(false) }
 
     var selectedRankedList by remember { mutableStateOf(OpenLibraryDiscoverRepository.RANKED_LISTS.first()) }
     var selectedGenreList by remember { mutableStateOf(OpenLibraryDiscoverRepository.GENRE_LISTS.first()) }
+    var selectedFreeSource by remember { mutableStateOf(FreeCatalogSource.GUTENBERG) }
     var selectedFreeTopic by remember { mutableStateOf(FREE_EPUB_TOPICS.first()) }
     var freeSearchQuery by remember { mutableStateOf("") }
 
@@ -166,6 +174,9 @@ fun DiscoverScreen(
     var selectedBookDetail by remember { mutableStateOf<DiscoverBookItem?>(null) }
 
     val activeListDef: DiscoverListDef = if (selectedTab == 0) selectedRankedList else selectedGenreList
+    val visibleDiscoverItems = remember(discoverItems, freeOnlyFilter) {
+        if (freeOnlyFilter) discoverItems.filter { it.isPublicDomain } else discoverItems
+    }
 
     LaunchedEffect(selectedTab, activeListDef.id, activeSearchTerm, refreshNonce) {
         if (selectedTab >= 2) return@LaunchedEffect
@@ -183,16 +194,27 @@ fun DiscoverScreen(
         isLoadingDiscover = false
     }
 
-    LaunchedEffect(selectedTab, selectedFreeTopic, freeSearchQuery, refreshNonce) {
+    LaunchedEffect(selectedTab, selectedFreeSource, selectedFreeTopic, freeSearchQuery, refreshNonce) {
         if (selectedTab != 2) return@LaunchedEffect
         isLoadingFree = true
         freeError = null
-        val result = GutenbergRepository.searchClassics(
-            query = freeSearchQuery,
-            topic = selectedFreeTopic.topic,
-            authorYearStart = selectedFreeTopic.yearStart,
-            authorYearEnd = selectedFreeTopic.yearEnd
-        )
+        val force = refreshNonce > 0
+        val result = if (selectedFreeSource == FreeCatalogSource.STANDARD_EBOOKS) {
+            GutenbergRepository.fetchStandardEbooks(
+                query = freeSearchQuery,
+                context = context,
+                forceRefresh = force
+            )
+        } else {
+            GutenbergRepository.searchClassics(
+                query = freeSearchQuery,
+                topic = selectedFreeTopic.topic,
+                authorYearStart = selectedFreeTopic.yearStart,
+                authorYearEnd = selectedFreeTopic.yearEnd,
+                context = context,
+                forceRefresh = force
+            )
+        }
         result
             .onSuccess { freeItems = it }
             .onFailure { freeError = it.message ?: "Could not load free EPUB catalog." }
@@ -283,14 +305,17 @@ fun DiscoverScreen(
                 }
             }
 
-            TabRow(selectedTabIndex = selectedTab) {
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.background
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = {
                         selectedTab = 0
                         activeSearchTerm = ""
                     },
-                    text = { Text("Lists") }
+                    text = { Text("Lists", maxLines = 1, softWrap = false) }
                 )
                 Tab(
                     selected = selectedTab == 1,
@@ -298,17 +323,17 @@ fun DiscoverScreen(
                         selectedTab = 1
                         activeSearchTerm = ""
                     },
-                    text = { Text("Genres") }
+                    text = { Text("Genres", maxLines = 1, softWrap = false) }
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Free EPUBs") }
+                    text = { Text("Free", maxLines = 1, softWrap = false) }
                 )
                 Tab(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    text = { Text("Servers") }
+                    text = { Text("Servers", maxLines = 1, softWrap = false) }
                 )
             }
 
@@ -338,7 +363,13 @@ fun DiscoverScreen(
                     keyboardActions = KeyboardActions(
                         onSearch = { activeSearchTerm = searchQuery.trim() }
                     ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        focusedBorderColor = MaterialTheme.colorScheme.primary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -356,6 +387,21 @@ fun DiscoverScreen(
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    FilterChip(
+                        selected = freeOnlyFilter,
+                        onClick = { freeOnlyFilter = !freeOnlyFilter },
+                        label = { Text("Free Only", maxLines = 1, fontWeight = FontWeight.SemiBold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF2E7D32).copy(alpha = 0.16f),
+                            selectedLabelColor = Color(0xFF1B5E20)
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = freeOnlyFilter,
+                            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            selectedBorderColor = Color(0xFF2E7D32).copy(alpha = 0.45f)
+                        )
+                    )
                     defs.forEach { def ->
                         val isSelected = activeSearchTerm.isBlank() && activeListDef.id == def.id
                         FilterChip(
@@ -364,7 +410,12 @@ fun DiscoverScreen(
                                 activeSearchTerm = ""
                                 if (selectedTab == 0) selectedRankedList = def else selectedGenreList = def
                             },
-                            label = { Text(def.title, maxLines = 1) }
+                            label = { Text(def.title, maxLines = 1) },
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
                         )
                     }
                 }
@@ -384,10 +435,15 @@ fun DiscoverScreen(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
+                        val countNote = if (freeOnlyFilter) {
+                            "${visibleDiscoverItems.size} free public-domain books"
+                        } else if (activeSearchTerm.isNotBlank()) {
+                            "${visibleDiscoverItems.size} results · Green badge = downloadable"
+                        } else {
+                            "${activeListDef.subtitle} · Green = free download"
+                        }
                         Text(
-                            text = if (activeSearchTerm.isNotBlank()) {
-                                "${discoverItems.size} live results from Open Library"
-                            } else activeListDef.subtitle,
+                            text = countNote,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -397,10 +453,61 @@ fun DiscoverScreen(
                 when {
                     isLoadingDiscover -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text(
+                                    text = "Loading live catalog…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                     discoverError != null -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    Text(
+                                        text = discoverError!!,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { refreshNonce++ }) {
+                                            Text("Retry")
+                                        }
+                                        OutlinedButton(onClick = { selectedTab = 2 }) {
+                                            Text("Browse Free")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    visibleDiscoverItems.isEmpty() -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -412,27 +519,25 @@ fun DiscoverScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = discoverError!!,
-                                    color = MaterialTheme.colorScheme.error,
+                                    text = if (freeOnlyFilter) {
+                                        "No public-domain downloads in this list. Switch to the Free tab for 70,000+ ready EPUBs."
+                                    } else {
+                                        "No books found for this list right now."
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
-                                Button(onClick = { refreshNonce++ }) {
-                                    Text("Retry")
+                                if (freeOnlyFilter) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { freeOnlyFilter = false }) {
+                                            Text("Show All")
+                                        }
+                                        Button(onClick = { selectedTab = 2 }) {
+                                            Text("Open Free Tab")
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
-                    discoverItems.isEmpty() -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "No books found for this list right now.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                     else -> {
@@ -441,7 +546,7 @@ fun DiscoverScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(discoverItems, key = { it.workKey.ifBlank { "${it.title}_${it.author}" } }) { item ->
+                            items(visibleDiscoverItems, key = { it.workKey.ifBlank { "${it.title}_${it.author}" } }) { item ->
                                 DiscoverBookRow(
                                     item = item,
                                     onClick = { selectedBookDetail = item }
@@ -451,11 +556,19 @@ fun DiscoverScreen(
                     }
                 }
             } else if (selectedTab == 2) {
-                // Free Downloadable EPUBs (Project Gutenberg / Gutendex) with concurrent queue
+                // Free Downloadable EPUBs (Project Gutenberg OPDS + Gutendex + Standard Ebooks OPDS)
                 OutlinedTextField(
                     value = freeSearchQuery,
                     onValueChange = { freeSearchQuery = it },
-                    placeholder = { Text("Search free downloadable EPUBs…") },
+                    placeholder = {
+                        Text(
+                            if (selectedFreeSource == FreeCatalogSource.STANDARD_EBOOKS) {
+                                "Filter Standard Ebooks…"
+                            } else {
+                                "Search free downloadable EPUBs…"
+                            }
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (freeSearchQuery.isNotBlank()) {
@@ -465,37 +578,96 @@ fun DiscoverScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        focusedBorderColor = MaterialTheme.colorScheme.primary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 )
 
+                // Source switcher row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FREE_EPUB_TOPICS.forEach { opt ->
+                    FreeCatalogSource.entries.forEach { src ->
+                        val active = selectedFreeSource == src
                         FilterChip(
-                            selected = selectedFreeTopic == opt,
+                            selected = active,
                             onClick = {
-                                selectedFreeTopic = opt
+                                selectedFreeSource = src
                                 freeSearchQuery = ""
                             },
-                            label = { Text(opt.label, maxLines = 1) }
+                            label = {
+                                Text(
+                                    src.label,
+                                    maxLines = 1,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = active,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
                         )
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                if (selectedFreeSource == FreeCatalogSource.GUTENBERG) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FREE_EPUB_TOPICS.forEach { opt ->
+                            val isSelected = selectedFreeTopic == opt
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedFreeTopic = opt
+                                    freeSearchQuery = ""
+                                },
+                                label = { Text(opt.label, maxLines = 1) },
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
 
                 when {
                     isLoadingFree -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text(
+                                    text = "Loading ${selectedFreeSource.label} EPUBs…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                     freeError != null -> {
@@ -505,12 +677,44 @@ fun DiscoverScreen(
                                 .padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
                             ) {
-                                Text(freeError!!, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-                                Button(onClick = { refreshNonce++ }) { Text("Retry") }
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    Text(
+                                        text = "${selectedFreeSource.label} took too long or failed to respond.",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = freeError!!,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { refreshNonce++ }) { Text("Retry") }
+                                        val other = if (selectedFreeSource == FreeCatalogSource.GUTENBERG) {
+                                            FreeCatalogSource.STANDARD_EBOOKS
+                                        } else FreeCatalogSource.GUTENBERG
+                                        OutlinedButton(onClick = { selectedFreeSource = other }) {
+                                            Text("Try ${other.label}")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -533,8 +737,8 @@ fun DiscoverScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(freeItems, key = { it.id }) { item ->
-                                val taskId = "gutenberg_${item.id}"
+                            items(freeItems, key = { "${it.sourceLabel}_${it.id}_${it.epubUrl}" }) { item ->
+                                val taskId = "${item.sourceLabel.lowercase().replace(" ", "_")}_${item.id}"
                                 val task = tasksById[taskId]
                                 FreeClassicDownloadCard(
                                     item = item,
@@ -546,7 +750,7 @@ fun DiscoverScreen(
                                                 id = taskId,
                                                 title = item.title,
                                                 author = item.author,
-                                                sourceLabel = "Project Gutenberg",
+                                                sourceLabel = item.sourceLabel,
                                                 formatLabel = "EPUB",
                                                 downloadUrl = item.epubUrl
                                             ),
@@ -621,16 +825,33 @@ private fun FreeClassicDownloadCard(
     onCancel: () -> Unit,
     onOpen: () -> Unit
 ) {
+    val context = LocalContext.current
+    var coverBitmap by remember(item.coverUrl) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(item.coverUrl) {
+        val url = item.coverUrl
+        if (!url.isNullOrBlank()) {
+            coverBitmap = OpenLibraryDiscoverRepository.fetchCoverBitmap(url, context)
+        }
+    }
+
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                DiscoverCoverThumb(
+                    title = item.title,
+                    bitmap = coverBitmap,
+                    modifier = Modifier
+                        .size(width = 48.dp, height = 70.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.title,
@@ -646,11 +867,29 @@ private fun FreeClassicDownloadCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (item.downloadCount > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFF2E7D32).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "EPUB",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1B5E20),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                         Text(
-                            text = "${item.downloadCount} downloads · EPUB",
+                            text = if (item.downloadCount > 0) "${item.downloadCount} dl" else item.sourceLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -683,7 +922,7 @@ private fun FreeClassicDownloadCard(
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (task?.status == DownloadStatus.FAILED) "Retry" else "Download", fontSize = 12.sp)
+                            Text(if (task?.status == DownloadStatus.FAILED) "Retry" else "Get", fontSize = 12.sp)
                         }
                     }
                 }
@@ -727,11 +966,12 @@ private fun DiscoverBookRow(
     item: DiscoverBookItem,
     onClick: () -> Unit
 ) {
-    val coverUrl = item.coverUrl("S")
+    val context = LocalContext.current
+    val coverUrl = item.coverUrl("M")
     var coverBitmap by remember(coverUrl) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(coverUrl) {
         if (coverUrl != null) {
-            coverBitmap = OpenLibraryDiscoverRepository.fetchCoverBitmap(coverUrl)
+            coverBitmap = OpenLibraryDiscoverRepository.fetchCoverBitmap(coverUrl, context)
         }
     }
 
@@ -818,7 +1058,7 @@ private fun DiscoverBookRow(
                                 text = "Free",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF2E7D32),
+                                color = Color(0xFF1B5E20),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -833,12 +1073,21 @@ private fun DiscoverBookRow(
                 }
             }
             IconButton(onClick = onClick) {
-                Icon(
-                    imageVector = Icons.Default.Download,
-                    contentDescription = "Get Book",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (item.isPublicDomain) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = "Download free book",
+                        tint = Color(0xFF1B5E20),
+                        modifier = Modifier.size(22.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "View details",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -908,7 +1157,7 @@ private fun DiscoverBookDetailSheet(
     LaunchedEffect(book.coverId) {
         val url = book.coverUrl("M")
         if (url != null) {
-            coverBitmap = OpenLibraryDiscoverRepository.fetchCoverBitmap(url)
+            coverBitmap = OpenLibraryDiscoverRepository.fetchCoverBitmap(url, context)
         }
     }
     LaunchedEffect(book.workKey, book.title) {

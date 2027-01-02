@@ -251,10 +251,10 @@ class MainActivity : ComponentActivity() {
                                 navController.navigate("stats")
                             },
                             onBrowseClassicsClick = {
-                                showClassicsDialog = true
+                                navController.navigate("discover?tab=2")
                             },
                             onOpenDiscover = {
-                                navController.navigate("discover")
+                                navController.navigate("discover?tab=0")
                             }
                         )
                     }
@@ -324,10 +324,15 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    composable("discover") {
+                    composable(
+                        route = "discover?tab={tab}",
+                        arguments = listOf(navArgument("tab") { type = NavType.IntType; defaultValue = 0 })
+                    ) { backStackEntry ->
+                        val initialTab = backStackEntry.arguments?.getInt("tab") ?: 0
                         DiscoverScreen(
                             bookImporter = app.bookImporter,
                             customBookServers = settings.customBookServers,
+                            initialTab = initialTab,
                             onAddBookServer = { server ->
                                 scope.launch { app.preferences.addCustomBookServer(server) }
                             },
