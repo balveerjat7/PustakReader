@@ -165,7 +165,23 @@ class OpenLibraryDiscoverRepositoryTest {
         )
         assertTrue(classicsFree.contains("subject%3Aclassics"))
         assertTrue(classicsFree.contains("ebook_access%3Apublic"))
-        assertTrue(classicsFree.contains("sort=editions"))
+        assertTrue(classicsFree.contains("sort=rating"))
+
+        val dailyFree = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/trending/daily.json?limit=30",
+            page = 1,
+            pageSize = 24,
+            freeOnly = true
+        )
+        val weeklyFree = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/trending/weekly.json?limit=30",
+            page = 1,
+            pageSize = 24,
+            freeOnly = true
+        )
+        assertTrue(dailyFree.contains("sort=currently_reading"))
+        assertTrue(weeklyFree.contains("sort=want_to_read"))
+        assertTrue(dailyFree != weeklyFree)
 
         val genreFreeYear = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
             "/subjects/fiction.json?limit=30",

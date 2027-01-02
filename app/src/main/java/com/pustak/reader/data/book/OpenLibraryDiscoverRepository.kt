@@ -613,18 +613,26 @@ object OpenLibraryDiscoverRepository {
         val hasYearFilter = yearStart != null || yearEnd != null
 
         if (freeOnly || hasYearFilter) {
-            val rawQ = when {
+            val (rawQ, defaultSort) = when {
                 endpointPath.startsWith("/search.json") -> {
-                    Regex("[?&]q=([^&]+)").find(endpointPath)?.groupValues?.getOrNull(1)
+                    val q = Regex("[?&]q=([^&]+)").find(endpointPath)?.groupValues?.getOrNull(1)
                         ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it.replace("+", " ")) }
                         ?.trim()
                         .orEmpty()
+                    val s = Regex("[?&]sort=([^&]+)").find(endpointPath)?.groupValues?.getOrNull(1) ?: "readinglog"
+                    q to s
                 }
                 endpointPath.startsWith("/subjects/") -> {
                     val slug = endpointPath.removePrefix("/subjects/").substringBefore(".json").trim()
-                    if (slug.isNotBlank()) "subject:$slug" else "subject:fiction"
+                    val q = if (slug.isNotBlank()) "subject:$slug" else "subject:fiction"
+                    q to "readinglog"
                 }
-                else -> "subject:fiction"
+                endpointPath.contains("forever") -> "readinglog_count:[100 TO *]" to "readinglog"
+                endpointPath.contains("daily") -> "currently_reading_count:[1 TO *]" to "currently_reading"
+                endpointPath.contains("weekly") -> "want_to_read_count:[10 TO *]" to "want_to_read"
+                endpointPath.contains("monthly") -> "subject:fiction" to "rating"
+                endpointPath.contains("yearly") -> "first_publish_year:[1950 TO 2027]" to "readinglog"
+                else -> "subject:fiction" to "editions"
             }
 
             val qParts = buildList {
@@ -640,10 +648,7 @@ object OpenLibraryDiscoverRepository {
                 }
             }
             val encodedQ = URLEncoder.encode(qParts.joinToString(" AND "), "UTF-8")
-            val sortParam = if (freeOnly) "editions" else {
-                Regex("[?&]sort=([^&]+)").find(endpointPath)?.groupValues?.getOrNull(1) ?: "editions"
-            }
-            return "/search.json?q=$encodedQ&sort=$sortParam&fields=$SEARCH_FIELDS&limit=$safeSize&page=$safePage"
+            return "/search.json?q=$encodedQ&sort=$defaultSort&fields=$SEARCH_FIELDS&limit=$safeSize&page=$safePage"
         }
 
         // Open Library /trending/*.json endpoints ignore offset and cap at ~50 unique books.
