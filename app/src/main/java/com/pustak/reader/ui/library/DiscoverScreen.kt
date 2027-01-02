@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshotFlow
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -86,6 +90,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -177,7 +182,14 @@ fun DiscoverScreen(
     var freeItems by remember { mutableStateOf<List<ClassicBookItem>>(emptyList()) }
     var archiveFreeItems by remember { mutableStateOf<List<DiscoverBookItem>>(emptyList()) }
     var isLoadingFree by remember { mutableStateOf(false) }
+    var isLoadingMoreFree by remember { mutableStateOf(false) }
+    var freePage by remember { mutableIntStateOf(1) }
+    var freeHasMore by remember { mutableStateOf(false) }
     var freeError by remember { mutableStateOf<String?>(null) }
+    var discoverYearFrom by remember { mutableStateOf("") }
+    var discoverYearTo by remember { mutableStateOf("") }
+    var freeYearFrom by remember { mutableStateOf("") }
+    var freeYearTo by remember { mutableStateOf("") }
 
     var selectedBookDetail by remember { mutableStateOf<DiscoverBookItem?>(null) }
 
@@ -200,10 +212,16 @@ fun DiscoverScreen(
     }
 
     val visibleDiscoverItems = remember(discoverItems, freeOnlyFilter) {
-        if (freeOnlyFilter) discoverItems.filter { it.isPublicDomain } else discoverItems
+        if (freeOnlyFilter) discoverItems.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else discoverItems
     }
 
-    LaunchedEffect(selectedTab, openedListDef?.id, activeSearchTerm, refreshNonce) {
+    fun parseYear(text: String): Int? = text.trim().takeIf { it.length == 4 }?.toIntOrNull()?.takeIf { it in 0..3000 }
+    val discoverYearStart = parseYear(discoverYearFrom)
+    val discoverYearEnd = parseYear(discoverYearTo)
+    val freeYearStart = parseYear(freeYearFrom)
+    val freeYearEnd = parseYear(freeYearTo)
+
+    LaunchedEffect(selectedTab, openedListDef?.id, activeSearchTerm, refreshNonce, discoverYearStart, discoverYearEnd, freeOnlyFilter) {
         if (selectedTab >= 2) return@LaunchedEffect
         val listDef = openedListDef
         if (activeSearchTerm.isBlank() && listDef == null) {
@@ -219,8 +237,15 @@ fun DiscoverScreen(
         currentPage = 1
         hasMorePages = false
         val force = refreshNonce > 0
-        val result = if (activeSearchTerm.isNotBlank()) {
-            OpenLibraryDiscoverRepository.searchBooks(activeSearchTerm, page = 1)
+        val result = if (activeSearchTerm.isNotBlank() || freeOnlyFilter || discoverYearStart != null || discoverYearEnd != null) {
+            val q = if (activeSearchTerm.isNotBlank()) activeSearchTerm else (listDef?.title ?: "")
+            OpenLibraryDiscoverRepository.searchBooks(
+                query = q,
+                page = 1,
+                yearStart = discoverYearStart,
+                yearEnd = discoverYearEnd,
+                publicDomainOnly = freeOnlyFilter
+            )
         } else {
             OpenLibraryDiscoverRepository.fetchList(context, listDef!!, page = 1, forceRefresh = force)
         }
@@ -236,12 +261,19 @@ fun DiscoverScreen(
     fun loadMoreDiscoverBooks() {
         if (isLoadingDiscover || isLoadingMore || !hasMorePages) return
         val listDef = openedListDef
-        if (activeSearchTerm.isBlank() && listDef == null) return
+        if (activeSearchTerm.isBlank() && listDef == null && !freeOnlyFilter && discoverYearStart == null && discoverYearEnd == null) return
         val nextPage = currentPage + 1
         isLoadingMore = true
         scope.launch {
-            val result = if (activeSearchTerm.isNotBlank()) {
-                OpenLibraryDiscoverRepository.searchBooks(activeSearchTerm, page = nextPage)
+            val result = if (activeSearchTerm.isNotBlank() || freeOnlyFilter || discoverYearStart != null || discoverYearEnd != null) {
+                val q = if (activeSearchTerm.isNotBlank()) activeSearchTerm else (listDef?.title ?: "")
+                OpenLibraryDiscoverRepository.searchBooks(
+                    query = q,
+                    page = nextPage,
+                    yearStart = discoverYearStart,
+                    yearEnd = discoverYearEnd,
+                    publicDomainOnly = freeOnlyFilter
+                )
             } else {
                 OpenLibraryDiscoverRepository.fetchList(context, listDef!!, page = nextPage)
             }
@@ -251,10 +283,8 @@ fun DiscoverScreen(
                 if (fresh.isNotEmpty()) {
                     discoverItems = discoverItems + fresh
                     currentPage = nextPage
-                    hasMorePages = more.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
-                } else {
-                    hasMorePages = false
                 }
+                hasMorePages = more.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
             }.onFailure {
                 Toast.makeText(context, it.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
             }
@@ -262,24 +292,32 @@ fun DiscoverScreen(
         }
     }
 
-    LaunchedEffect(selectedTab, selectedFreeSource, selectedFreeTopic, freeSearchQuery, refreshNonce) {
+    LaunchedEffect(selectedTab, selectedFreeSource, selectedFreeTopic, freeSearchQuery, refreshNonce, freeYearStart, freeYearEnd) {
         if (selectedTab != 2) return@LaunchedEffect
         isLoadingFree = true
+        isLoadingMoreFree = false
         freeError = null
+        freePage = 1
+        freeHasMore = false
         val force = refreshNonce > 0
+        val effectiveYearStart = freeYearStart ?: selectedFreeTopic.yearStart
+        val effectiveYearEnd = freeYearEnd ?: selectedFreeTopic.yearEnd
         when (selectedFreeSource) {
             FreeCatalogSource.ARCHIVE_FREE -> {
                 val result = OpenLibraryDiscoverRepository.fetchPublicDomainBooks(
                     context = context,
                     query = freeSearchQuery,
                     topic = selectedFreeTopic.topic,
-                    yearStart = selectedFreeTopic.yearStart,
-                    yearEnd = selectedFreeTopic.yearEnd,
+                    yearStart = effectiveYearStart,
+                    yearEnd = effectiveYearEnd,
                     page = 1,
                     forceRefresh = force
                 )
                 result
-                    .onSuccess { archiveFreeItems = it }
+                    .onSuccess {
+                        archiveFreeItems = it
+                        freeHasMore = it.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
+                    }
                     .onFailure { freeError = it.message ?: "Could not load public-domain catalog." }
             }
             FreeCatalogSource.STANDARD_EBOOKS -> {
@@ -288,23 +326,60 @@ fun DiscoverScreen(
                     context = context,
                     forceRefresh = force
                 )
-                    .onSuccess { freeItems = it }
+                    .onSuccess {
+                        freeItems = it
+                        freeHasMore = false
+                    }
                     .onFailure { freeError = it.message ?: "Could not load Standard Ebooks catalog." }
             }
             FreeCatalogSource.GUTENBERG -> {
                 GutenbergRepository.searchClassics(
                     query = freeSearchQuery,
                     topic = selectedFreeTopic.topic,
-                    authorYearStart = selectedFreeTopic.yearStart,
-                    authorYearEnd = selectedFreeTopic.yearEnd,
+                    authorYearStart = effectiveYearStart,
+                    authorYearEnd = effectiveYearEnd,
                     context = context,
                     forceRefresh = force
                 )
-                    .onSuccess { freeItems = it }
+                    .onSuccess {
+                        freeItems = it
+                        freeHasMore = false
+                    }
                     .onFailure { freeError = it.message ?: "Could not load Project Gutenberg catalog." }
             }
         }
         isLoadingFree = false
+    }
+
+    fun loadMoreFreeBooks() {
+        if (isLoadingFree || isLoadingMoreFree || !freeHasMore) return
+        val nextPage = freePage + 1
+        isLoadingMoreFree = true
+        scope.launch {
+            val effectiveYearStart = freeYearStart ?: selectedFreeTopic.yearStart
+            val effectiveYearEnd = freeYearEnd ?: selectedFreeTopic.yearEnd
+            if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE) {
+                OpenLibraryDiscoverRepository.fetchPublicDomainBooks(
+                    context = context,
+                    query = freeSearchQuery,
+                    topic = selectedFreeTopic.topic,
+                    yearStart = effectiveYearStart,
+                    yearEnd = effectiveYearEnd,
+                    page = nextPage
+                ).onSuccess { more ->
+                    val seen = archiveFreeItems.mapTo(HashSet()) { it.workKey.ifBlank { "${it.title}_${it.author}" } }
+                    val fresh = more.filter { seen.add(it.workKey.ifBlank { "${it.title}_${it.author}" }) }
+                    if (fresh.isNotEmpty()) {
+                        archiveFreeItems = archiveFreeItems + fresh
+                        freePage = nextPage
+                    }
+                    freeHasMore = more.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
+                }.onFailure {
+                    Toast.makeText(context, it.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
+                }
+            }
+            isLoadingMoreFree = false
+        }
     }
 
     Scaffold(
@@ -460,6 +535,32 @@ fun DiscoverScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = discoverYearFrom,
+                        onValueChange = { discoverYearFrom = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Year from") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = discoverYearTo,
+                        onValueChange = { discoverYearTo = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Year to") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (discoverYearFrom.isNotBlank() || discoverYearTo.isNotBlank()) {
+                        TextButton(onClick = { discoverYearFrom = ""; discoverYearTo = "" }) { Text("Clear") }
+                    }
+                }
 
                 val defs = if (selectedTab == 0) {
                     OpenLibraryDiscoverRepository.RANKED_LISTS
@@ -646,11 +747,6 @@ fun DiscoverScreen(
                                             OutlinedButton(onClick = { freeOnlyFilter = false }) {
                                                 Text("Show All")
                                             }
-                                        }
-                                        if (hasMorePages) {
-                                            Button(onClick = { loadMoreDiscoverBooks() }) {
-                                                Text("Load More")
-                                            }
                                         } else {
                                             Button(onClick = { selectedTab = 2 }) {
                                                 Text("Open Free Tab")
@@ -661,7 +757,21 @@ fun DiscoverScreen(
                             }
                         }
                         else -> {
+                            val listState = rememberLazyListState()
+                            LaunchedEffect(listState, visibleDiscoverItems.size, hasMorePages, isLoadingMore, isLoadingDiscover) {
+                                snapshotFlow {
+                                    val info = listState.layoutInfo
+                                    val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                    val total = info.totalItemsCount
+                                    last to total
+                                }.collect { (last, total) ->
+                                    if (total > 0 && last >= total - 5 && hasMorePages && !isLoadingMore && !isLoadingDiscover) {
+                                        loadMoreDiscoverBooks()
+                                    }
+                                }
+                            }
                             LazyColumn(
+                                state = listState,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxSize()
@@ -672,7 +782,7 @@ fun DiscoverScreen(
                                         onClick = { selectedBookDetail = item }
                                     )
                                 }
-                                if (hasMorePages || isLoadingMore) {
+                                if (isLoadingMore) {
                                     item(key = "load_more_footer") {
                                         Box(
                                             modifier = Modifier
@@ -680,25 +790,16 @@ fun DiscoverScreen(
                                                 .padding(vertical = 12.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (isLoadingMore) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                                    Text(
-                                                        "Loading more books…",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            } else {
-                                                OutlinedButton(
-                                                    onClick = { loadMoreDiscoverBooks() },
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Text("Load More Books (${discoverItems.size} loaded)")
-                                                }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                Text(
+                                                    "Loading more books…",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
                                         }
                                     }
@@ -775,6 +876,32 @@ fun DiscoverScreen(
                                 borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                             )
                         )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = freeYearFrom,
+                        onValueChange = { freeYearFrom = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Year from") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = freeYearTo,
+                        onValueChange = { freeYearTo = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Year to") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (freeYearFrom.isNotBlank() || freeYearTo.isNotBlank()) {
+                        TextButton(onClick = { freeYearFrom = ""; freeYearTo = "" }) { Text("Clear") }
                     }
                 }
 
@@ -891,7 +1018,19 @@ fun DiscoverScreen(
                         }
                     }
                     selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE -> {
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(listState, archiveFreeItems.size, freeHasMore, isLoadingMoreFree, isLoadingFree) {
+                            snapshotFlow {
+                                val info = listState.layoutInfo
+                                (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
+                            }.collect { (last, total) ->
+                                if (total > 0 && last >= total - 5 && freeHasMore && !isLoadingMoreFree && !isLoadingFree) {
+                                    loadMoreFreeBooks()
+                                }
+                            }
+                        }
                         LazyColumn(
+                            state = listState,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
@@ -901,6 +1040,13 @@ fun DiscoverScreen(
                                     item = item,
                                     onClick = { selectedBookDetail = item }
                                 )
+                            }
+                            if (isLoadingMoreFree) {
+                                item("free_more") {
+                                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1210,15 +1356,7 @@ private fun DiscoverBookRow(
     item: DiscoverBookItem,
     onClick: () -> Unit
 ) {
-    val context = LocalContext.current
     val coverUrl = item.coverUrl("M")
-    var coverBitmap by remember(coverUrl) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(coverUrl) {
-        if (coverUrl != null) {
-            coverBitmap = OpenLibraryDiscoverRepository.fetchCoverBitmap(coverUrl, context)
-        }
-    }
-
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
@@ -1234,7 +1372,8 @@ private fun DiscoverBookRow(
         ) {
             DiscoverCoverThumb(
                 title = item.title,
-                bitmap = coverBitmap,
+                bitmap = null,
+                coverUrl = coverUrl,
                 modifier = Modifier
                     .size(width = 52.dp, height = 74.dp)
                     .clip(RoundedCornerShape(8.dp))
@@ -1341,35 +1480,23 @@ private fun DiscoverBookRow(
 private fun DiscoverCoverThumb(
     title: String,
     bitmap: Bitmap?,
+    coverUrl: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val palette = listOf(
-        Color(0xFF4A6B5D),
-        Color(0xFF6B4E3D),
-        Color(0xFF3E5673),
-        Color(0xFF6C4A6E),
-        Color(0xFF7A5B32)
-    )
+    val palette = listOf(Color(0xFF4A6B5D), Color(0xFF6B4E3D), Color(0xFF3E5673), Color(0xFF6C4A6E), Color(0xFF7A5B32))
     val bg = palette[abs(title.hashCode()) % palette.size]
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = title,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-        )
-    } else {
-        Box(
-            modifier = modifier.background(bg),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = title.firstOrNull()?.uppercase() ?: "B",
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Serif,
-                fontSize = 20.sp
-            )
+    Box(modifier = modifier.background(bg), contentAlignment = Alignment.Center) {
+        when {
+            !coverUrl.isNullOrBlank() -> {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(coverUrl).crossfade(true).size(320, 480).build(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            bitmap != null -> Image(bitmap = bitmap.asImageBitmap(), contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else -> Text(text = title.firstOrNull()?.uppercase() ?: "B", color = Color.White, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, fontSize = 20.sp)
         }
     }
 }
@@ -1426,6 +1553,7 @@ private fun DiscoverBookDetailSheet(
                 DiscoverCoverThumb(
                     title = book.title,
                     bitmap = coverBitmap,
+                    coverUrl = book.coverUrl("M"),
                     modifier = Modifier
                         .size(width = 86.dp, height = 126.dp)
                         .clip(RoundedCornerShape(10.dp))

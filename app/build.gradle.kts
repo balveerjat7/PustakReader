@@ -13,8 +13,8 @@ android {
         applicationId = "com.pustak.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 11501
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.15.1"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 11503
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.15.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -111,5 +111,8 @@ dependencies {
 
     // Lightweight JVM Unit Tests
     testImplementation("junit:junit:4.13.2")
+    // Image loading for book covers/posters
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
     testImplementation("org.json:json:20240303")
 }

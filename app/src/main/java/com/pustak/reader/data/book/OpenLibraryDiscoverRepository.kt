@@ -385,7 +385,7 @@ object OpenLibraryDiscoverRepository {
         }
     }
 
-    const val PAGE_SIZE = 50
+    const val PAGE_SIZE = 24
 
     /**
      * Converts any Open Library list/genre endpoint path into a paginated URL with a larger
@@ -432,13 +432,34 @@ object OpenLibraryDiscoverRepository {
         }
     }
 
-    suspend fun searchBooks(query: String, page: Int = 1): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
+    suspend fun searchBooks(
+        query: String,
+        page: Int = 1,
+        yearStart: Int? = null,
+        yearEnd: Int? = null,
+        publicDomainOnly: Boolean = false
+    ): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
         runCatching {
-            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val qParts = buildList {
+                val q = query.trim()
+                if (q.isNotBlank()) add(q)
+                when {
+                    yearStart != null && yearEnd != null -> add("first_publish_year:[$yearStart TO $yearEnd]")
+                    yearStart != null -> add("first_publish_year:[$yearStart TO 3000]")
+                    yearEnd != null -> add("first_publish_year:[0 TO $yearEnd]")
+                }
+                if (publicDomainOnly) {
+                    add("ebook_access:public")
+                    add("has_fulltext:true")
+                }
+            }
+            val rawQuery = qParts.joinToString(" AND ").ifBlank { query.trim() }
+            val encoded = URLEncoder.encode(rawQuery, "UTF-8")
             if (encoded.isBlank()) return@runCatching emptyList()
             val safePage = page.coerceAtLeast(1)
             val body = httpGet("$API_BASE/search.json?q=$encoded&limit=$PAGE_SIZE&page=$safePage")
-            parseBooksJson(body)
+            val items = parseBooksJson(body)
+            if (publicDomainOnly) items.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else items
         }
     }
 
@@ -460,8 +481,10 @@ object OpenLibraryDiscoverRepository {
             val qParts = buildList {
                 if (query.isNotBlank()) add(query.trim())
                 if (topic.isNotBlank()) add("subject:\"${topic.trim()}\"")
-                if (yearStart != null && yearEnd != null) {
-                    add("first_publish_year:[$yearStart TO $yearEnd]")
+                when {
+                    yearStart != null && yearEnd != null -> add("first_publish_year:[$yearStart TO $yearEnd]")
+                    yearStart != null -> add("first_publish_year:[$yearStart TO 3000]")
+                    yearEnd != null -> add("first_publish_year:[0 TO $yearEnd]")
                 }
                 add("ebook_access:public")
                 add("has_fulltext:true")

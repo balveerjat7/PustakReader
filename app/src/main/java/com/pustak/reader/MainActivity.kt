@@ -43,6 +43,12 @@ import com.pustak.reader.ui.reader.PdfReaderScreen
 import com.pustak.reader.ui.reader.VolumeKeyEventBus
 import com.pustak.reader.ui.stats.StatsScreen
 import com.pustak.reader.ui.theme.PustakTheme
+import com.pustak.reader.data.update.AppUpdateChecker
+import com.pustak.reader.data.update.AppUpdateInfo
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalUriHandler
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -99,6 +105,34 @@ class MainActivity : ComponentActivity() {
             var importProgressText by remember { mutableStateOf<String?>(null) }
             var bookPendingRelink by remember { mutableStateOf<BookEntity?>(null) }
             var showClassicsDialog by remember { mutableStateOf(false) }
+            var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+            var dismissedUpdateTag by remember { mutableStateOf("") }
+
+            LaunchedEffect(Unit) {
+                val update = AppUpdateChecker.checkForUpdate(this@MainActivity)
+                if (update != null) availableUpdate = update
+            }
+
+            val update = availableUpdate
+            if (update != null && update.latestTag != dismissedUpdateTag) {
+                val uriHandler = LocalUriHandler.current
+                AlertDialog(
+                    onDismissRequest = { dismissedUpdateTag = update.latestTag },
+                    title = { Text("Update available") },
+                    text = {
+                        Text("PustakReader v${update.latestVersionName} available hai.\n\nCurrent: v${AppUpdateChecker.currentVersionName(this@MainActivity)}\nNaya version download/install kar lo.")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            uriHandler.openUri(update.apkUrl ?: update.releaseUrl)
+                            dismissedUpdateTag = update.latestTag
+                        }) { Text("Update") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { dismissedUpdateTag = update.latestTag }) { Text("Later") }
+                    }
+                )
+            }
 
             // Seed sample book on first launch
             LaunchedEffect(Unit) {
