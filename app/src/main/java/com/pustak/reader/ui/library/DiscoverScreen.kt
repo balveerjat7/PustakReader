@@ -299,10 +299,12 @@ fun DiscoverScreen(
                         yearEnd = discoverYearEnd
                     )
                 }
-                val more = result.getOrElse {
-                    Toast.makeText(context, it.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
+                if (result.isFailure) {
+                    val err = result.exceptionOrNull()
+                    Toast.makeText(context, err?.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
                     break
                 }
+                val more = result.getOrThrow()
                 val fresh = more.filter { seen.add(it.workKey.ifBlank { "${it.title}_${it.author}" }) }
                 if (fresh.isNotEmpty()) {
                     accumulated.addAll(fresh)
