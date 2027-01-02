@@ -385,14 +385,7 @@ class MainActivity : ComponentActivity() {
                         val initialTab = backStackEntry.arguments?.getInt("tab") ?: 0
                         DiscoverScreen(
                             bookImporter = app.bookImporter,
-                            customBookServers = settings.customBookServers,
                             initialTab = initialTab,
-                            onAddBookServer = { server ->
-                                scope.launch { app.preferences.addCustomBookServer(server) }
-                            },
-                            onRemoveBookServer = { id ->
-                                scope.launch { app.preferences.removeCustomBookServer(id) }
-                            },
                             onOpenBookById = { bookId ->
                                 navController.navigate("reader/$bookId")
                             },

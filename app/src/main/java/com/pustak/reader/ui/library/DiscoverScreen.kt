@@ -106,7 +106,6 @@ import com.pustak.reader.data.book.DownloadTask
 import com.pustak.reader.data.book.FreeCatalogSource
 import com.pustak.reader.data.book.GutenbergRepository
 import com.pustak.reader.data.book.OpenLibraryDiscoverRepository
-import com.pustak.reader.data.prefs.CustomBookServer
 import kotlin.math.abs
 
 private data class FreeTopicOption(
@@ -145,10 +144,7 @@ private val FREE_EPUB_TOPICS = listOf(
 @Composable
 fun DiscoverScreen(
     bookImporter: BookImporter,
-    customBookServers: List<CustomBookServer> = emptyList(),
     initialTab: Int = 0,
-    onAddBookServer: (CustomBookServer) -> Unit = {},
-    onRemoveBookServer: (String) -> Unit = {},
     onOpenBookById: (Long) -> Unit,
     onBack: () -> Unit
 ) {
@@ -160,7 +156,7 @@ fun DiscoverScreen(
 
     var showDownloadsSheet by remember { mutableStateOf(false) }
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) } // 0=Lists, 1=Genres, 2=Free, 3=Servers
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0=Lists, 1=Genres, 2=Free
     var searchQuery by remember { mutableStateOf("") }
     var activeSearchTerm by remember { mutableStateOf("") }
     var freeOnlyFilter by remember { mutableStateOf(false) }
@@ -168,7 +164,8 @@ fun DiscoverScreen(
     var openedRankedList by remember { mutableStateOf<DiscoverListDef?>(null) }
     var openedGenreList by remember { mutableStateOf<DiscoverListDef?>(null) }
     var selectedFreeSource by remember { mutableStateOf(FreeCatalogSource.ARCHIVE_FREE) }
-    var selectedFreeTopic by remember { mutableStateOf(FREE_EPUB_TOPICS.first()) }
+    var openedFreeTopic by remember { mutableStateOf<FreeTopicOption?>(null) }
+    val selectedFreeTopic: FreeTopicOption = openedFreeTopic ?: FREE_EPUB_TOPICS.first()
     var freeSearchQuery by remember { mutableStateOf("") }
 
     var discoverItems by remember { mutableStateOf<List<DiscoverBookItem>>(emptyList()) }
@@ -196,30 +193,54 @@ fun DiscoverScreen(
     val openedListDef: DiscoverListDef? = if (selectedTab == 0) openedRankedList else if (selectedTab == 1) openedGenreList else null
     val isViewingBooks = selectedTab < 2 && (activeSearchTerm.isNotBlank() || openedListDef != null)
 
-    BackHandler(enabled = isViewingBooks) {
-        if (activeSearchTerm.isNotBlank()) {
-            searchQuery = ""
-            activeSearchTerm = ""
-        } else if (selectedTab == 0) {
-            openedRankedList = null
-        } else if (selectedTab == 1) {
-            openedGenreList = null
-        }
-        discoverItems = emptyList()
-        discoverError = null
-        currentPage = 1
-        hasMorePages = false
-    }
-
-    val visibleDiscoverItems = remember(discoverItems, freeOnlyFilter) {
-        if (freeOnlyFilter) discoverItems.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else discoverItems
-    }
-
     fun parseYear(text: String): Int? = text.trim().takeIf { it.length == 4 }?.toIntOrNull()?.takeIf { it in 0..3000 }
     val discoverYearStart = parseYear(discoverYearFrom)
     val discoverYearEnd = parseYear(discoverYearTo)
     val freeYearStart = parseYear(freeYearFrom)
     val freeYearEnd = parseYear(freeYearTo)
+
+    val isViewingFreeBooks = selectedTab == 2 && (
+        selectedFreeSource == FreeCatalogSource.STANDARD_EBOOKS ||
+            openedFreeTopic != null ||
+            freeSearchQuery.isNotBlank() ||
+            freeYearStart != null ||
+            freeYearEnd != null
+        )
+
+    BackHandler(enabled = isViewingBooks || (isViewingFreeBooks && selectedFreeSource != FreeCatalogSource.STANDARD_EBOOKS)) {
+        if (selectedTab == 2) {
+            if (freeSearchQuery.isNotBlank()) {
+                freeSearchQuery = ""
+            } else if (freeYearFrom.isNotBlank() || freeYearTo.isNotBlank()) {
+                freeYearFrom = ""
+                freeYearTo = ""
+            } else {
+                openedFreeTopic = null
+            }
+            archiveFreeItems = emptyList()
+            freeItems = emptyList()
+            freeError = null
+            freePage = 1
+            freeHasMore = false
+        } else {
+            if (activeSearchTerm.isNotBlank()) {
+                searchQuery = ""
+                activeSearchTerm = ""
+            } else if (selectedTab == 0) {
+                openedRankedList = null
+            } else if (selectedTab == 1) {
+                openedGenreList = null
+            }
+            discoverItems = emptyList()
+            discoverError = null
+            currentPage = 1
+            hasMorePages = false
+        }
+    }
+
+    val visibleDiscoverItems = remember(discoverItems, freeOnlyFilter) {
+        if (freeOnlyFilter) discoverItems.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else discoverItems
+    }
 
     LaunchedEffect(selectedTab, openedListDef?.id, activeSearchTerm, refreshNonce, discoverYearStart, discoverYearEnd, freeOnlyFilter) {
         if (selectedTab >= 2) return@LaunchedEffect
@@ -322,8 +343,16 @@ fun DiscoverScreen(
         }
     }
 
-    LaunchedEffect(selectedTab, selectedFreeSource, selectedFreeTopic, freeSearchQuery, refreshNonce, freeYearStart, freeYearEnd) {
+    LaunchedEffect(selectedTab, selectedFreeSource, openedFreeTopic, freeSearchQuery, refreshNonce, freeYearStart, freeYearEnd) {
         if (selectedTab != 2) return@LaunchedEffect
+        if (!isViewingFreeBooks) {
+            archiveFreeItems = emptyList()
+            freeItems = emptyList()
+            freeError = null
+            freePage = 1
+            freeHasMore = false
+            return@LaunchedEffect
+        }
         isLoadingFree = true
         isLoadingMoreFree = false
         freeError = null
@@ -520,11 +549,6 @@ fun DiscoverScreen(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     text = { Text("Free", maxLines = 1, softWrap = false) }
-                )
-                Tab(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    text = { Text("Servers", maxLines = 1, softWrap = false) }
                 )
             }
 
@@ -935,42 +959,98 @@ fun DiscoverScreen(
                     }
                 }
 
-                if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE || selectedFreeSource == FreeCatalogSource.GUTENBERG) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                if (!isViewingFreeBooks) {
+                    Text(
+                        text = "${FREE_EPUB_TOPICS.size} free public-domain categories · Tap to browse",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        FREE_EPUB_TOPICS.forEach { opt ->
-                            val isSelected = selectedFreeTopic == opt
-                            FilterChip(
-                                selected = isSelected,
+                        items(FREE_EPUB_TOPICS, key = { it.label }) { opt ->
+                            val subtitle = when {
+                                opt.yearStart != null && opt.yearEnd != null -> "Public-domain books from ${opt.yearStart}–${opt.yearEnd}"
+                                opt.topic.isNotBlank() -> "Free downloadable ${opt.topic} books"
+                                else -> "Most popular free downloadable classics"
+                            }
+                            DiscoverCategoryCard(
+                                def = DiscoverListDef(
+                                    id = "free_${opt.label}",
+                                    title = opt.label,
+                                    subtitle = subtitle,
+                                    group = com.pustak.reader.data.book.DiscoverListGroup.GENRES,
+                                    endpointPath = ""
+                                ),
                                 onClick = {
-                                    selectedFreeTopic = opt
                                     freeSearchQuery = ""
-                                },
-                                label = { Text(opt.label, maxLines = 1) },
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                )
+                                    openedFreeTopic = opt
+                                }
                             )
                         }
                     }
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                val isCurrentFreeEmpty = if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE) {
-                    archiveFreeItems.isEmpty()
                 } else {
-                    freeItems.isEmpty()
-                }
+                    if (selectedFreeSource != FreeCatalogSource.STANDARD_EBOOKS) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (freeSearchQuery.isNotBlank()) {
+                                        freeSearchQuery = ""
+                                    } else if (freeYearFrom.isNotBlank() || freeYearTo.isNotBlank()) {
+                                        freeYearFrom = ""
+                                        freeYearTo = ""
+                                    } else {
+                                        openedFreeTopic = null
+                                    }
+                                    archiveFreeItems = emptyList()
+                                    freeItems = emptyList()
+                                    freeError = null
+                                    freePage = 1
+                                    freeHasMore = false
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to free categories")
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (freeSearchQuery.isNotBlank()) {
+                                        "Search: \"$freeSearchQuery\""
+                                    } else selectedFreeTopic.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val count = if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE) {
+                                    archiveFreeItems.size
+                                } else freeItems.size
+                                Text(
+                                    text = if (count > 0) "$count${if (freeHasMore) "+" else ""} free books · ${selectedFreeSource.label}" else selectedFreeSource.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
 
-                when {
+                    Spacer(Modifier.height(4.dp))
+
+                    val isCurrentFreeEmpty = if (selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE) {
+                        archiveFreeItems.isEmpty()
+                    } else {
+                        freeItems.isEmpty()
+                    }
+
+                    when {
                     isLoadingFree -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
@@ -1116,18 +1196,10 @@ fun DiscoverScreen(
                         }
                     }
                 }
-            } else {
-                CustomServersTab(
-                    servers = customBookServers,
-                    tasksById = tasksById,
-                    bookImporter = bookImporter,
-                    onAddServer = onAddBookServer,
-                    onRemoveServer = onRemoveBookServer,
-                    onOpenBookById = onOpenBookById
-                )
             }
         }
     }
+}
 
     selectedBookDetail?.let { book ->
         DiscoverBookDetailSheet(
