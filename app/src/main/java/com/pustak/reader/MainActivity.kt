@@ -327,6 +327,13 @@ class MainActivity : ComponentActivity() {
                     composable("discover") {
                         DiscoverScreen(
                             bookImporter = app.bookImporter,
+                            customBookServers = settings.customBookServers,
+                            onAddBookServer = { server ->
+                                scope.launch { app.preferences.addCustomBookServer(server) }
+                            },
+                            onRemoveBookServer = { id ->
+                                scope.launch { app.preferences.removeCustomBookServer(id) }
+                            },
                             onOpenBookById = { bookId ->
                                 navController.navigate("reader/$bookId")
                             },

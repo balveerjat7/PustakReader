@@ -93,6 +93,7 @@ import com.pustak.reader.data.book.DownloadStatus
 import com.pustak.reader.data.book.DownloadTask
 import com.pustak.reader.data.book.GutenbergRepository
 import com.pustak.reader.data.book.OpenLibraryDiscoverRepository
+import com.pustak.reader.data.prefs.CustomBookServer
 import kotlin.math.abs
 
 private data class FreeTopicOption(
@@ -131,6 +132,9 @@ private val FREE_EPUB_TOPICS = listOf(
 @Composable
 fun DiscoverScreen(
     bookImporter: BookImporter,
+    customBookServers: List<CustomBookServer> = emptyList(),
+    onAddBookServer: (CustomBookServer) -> Unit = {},
+    onRemoveBookServer: (String) -> Unit = {},
     onOpenBookById: (Long) -> Unit,
     onBack: () -> Unit
 ) {
@@ -141,7 +145,7 @@ fun DiscoverScreen(
 
     var showDownloadsSheet by remember { mutableStateOf(false) }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Lists, 1=Genres, 2=Free EPUBs
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=Lists, 1=Genres, 2=Free EPUBs, 3=Servers
     var searchQuery by remember { mutableStateOf("") }
     var activeSearchTerm by remember { mutableStateOf("") }
 
@@ -164,7 +168,7 @@ fun DiscoverScreen(
     val activeListDef: DiscoverListDef = if (selectedTab == 0) selectedRankedList else selectedGenreList
 
     LaunchedEffect(selectedTab, activeListDef.id, activeSearchTerm, refreshNonce) {
-        if (selectedTab == 2) return@LaunchedEffect
+        if (selectedTab >= 2) return@LaunchedEffect
         isLoadingDiscover = true
         discoverError = null
         val force = refreshNonce > 0
@@ -301,9 +305,14 @@ fun DiscoverScreen(
                     onClick = { selectedTab = 2 },
                     text = { Text("Free EPUBs") }
                 )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Servers") }
+                )
             }
 
-            if (selectedTab != 2) {
+            if (selectedTab < 2) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = {
@@ -441,7 +450,7 @@ fun DiscoverScreen(
                         }
                     }
                 }
-            } else {
+            } else if (selectedTab == 2) {
                 // Free Downloadable EPUBs (Project Gutenberg / Gutendex) with concurrent queue
                 OutlinedTextField(
                     value = freeSearchQuery,
@@ -554,6 +563,15 @@ fun DiscoverScreen(
                         }
                     }
                 }
+            } else {
+                CustomServersTab(
+                    servers = customBookServers,
+                    tasksById = tasksById,
+                    bookImporter = bookImporter,
+                    onAddServer = onAddBookServer,
+                    onRemoveServer = onRemoveBookServer,
+                    onOpenBookById = onOpenBookById
+                )
             }
         }
     }

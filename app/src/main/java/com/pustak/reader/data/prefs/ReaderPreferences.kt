@@ -42,6 +42,13 @@ data class CustomExternalDict(
     val urlTemplate: String = ""
 )
 
+data class CustomBookServer(
+    val id: String,
+    val name: String,
+    val feedUrl: String,
+    val searchUrlTemplate: String = ""
+)
+
 enum class LearnerLevel(val label: String) {
     BEGINNER("Beginner"),
     INTERMEDIATE("Intermediate"),
@@ -58,6 +65,7 @@ data class ReaderSettings(
     val targetLanguageName: String = "Hindi",
     val externalDictionaries: List<CustomExternalDict> = emptyList(),
     val defaultExternalDictId: String = "",
+    val customBookServers: List<CustomBookServer> = emptyList(),
     val dailyGoalMinutes: Int = 20,
     val lastScannedFolderUri: String = "",
     val useWebViewEpubRenderer: Boolean = true,
@@ -90,6 +98,7 @@ class ReaderPreferences(private val context: Context) {
         val TARGET_LANG_NAME = stringPreferencesKey("target_lang_name")
         val EXTERNAL_DICTS_JSON = stringPreferencesKey("external_dicts_json")
         val DEFAULT_EXTERNAL_DICT_ID = stringPreferencesKey("default_external_dict_id")
+        val CUSTOM_BOOK_SERVERS_JSON = stringPreferencesKey("custom_book_servers_json")
         val DAILY_GOAL_MINUTES = intPreferencesKey("daily_goal_minutes")
         val LAST_SCANNED_FOLDER_URI = stringPreferencesKey("last_scanned_folder_uri")
         val USE_WEBVIEW_EPUB = androidx.datastore.preferences.core.booleanPreferencesKey("use_webview_epub")
@@ -118,6 +127,7 @@ class ReaderPreferences(private val context: Context) {
         } ?: LearnerLevel.BEGINNER
 
         val externalDicts = decodeExternalDicts(prefs[Keys.EXTERNAL_DICTS_JSON])
+        val customServers = decodeBookServers(prefs[Keys.CUSTOM_BOOK_SERVERS_JSON])
 
         ReaderSettings(
             themeMode = theme,
@@ -129,6 +139,7 @@ class ReaderPreferences(private val context: Context) {
             targetLanguageName = prefs[Keys.TARGET_LANG_NAME] ?: "Hindi",
             externalDictionaries = externalDicts,
             defaultExternalDictId = prefs[Keys.DEFAULT_EXTERNAL_DICT_ID].orEmpty(),
+            customBookServers = customServers,
             dailyGoalMinutes = (prefs[Keys.DAILY_GOAL_MINUTES] ?: 20).coerceIn(5, 240),
             lastScannedFolderUri = prefs[Keys.LAST_SCANNED_FOLDER_URI].orEmpty(),
             useWebViewEpubRenderer = prefs[Keys.USE_WEBVIEW_EPUB] ?: true,
@@ -298,6 +309,61 @@ class ReaderPreferences(private val context: Context) {
                             urlTemplate = obj.optString("urlTemplate")
                         )
                     )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun addCustomBookServer(server: CustomBookServer) {
+        context.readerDataStore.edit { prefs ->
+            val current = decodeBookServers(prefs[Keys.CUSTOM_BOOK_SERVERS_JSON]).toMutableList()
+            current.removeAll { it.id == server.id || it.feedUrl.equals(server.feedUrl, ignoreCase = true) }
+            current.add(server)
+            prefs[Keys.CUSTOM_BOOK_SERVERS_JSON] = encodeBookServers(current)
+        }
+    }
+
+    suspend fun removeCustomBookServer(serverId: String) {
+        context.readerDataStore.edit { prefs ->
+            val current = decodeBookServers(prefs[Keys.CUSTOM_BOOK_SERVERS_JSON])
+                .filterNot { it.id == serverId }
+            prefs[Keys.CUSTOM_BOOK_SERVERS_JSON] = encodeBookServers(current)
+        }
+    }
+
+    private fun encodeBookServers(list: List<CustomBookServer>): String {
+        val arr = JSONArray()
+        list.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    put("feedUrl", s.feedUrl)
+                    put("searchUrlTemplate", s.searchUrlTemplate)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeBookServers(json: String?): List<CustomBookServer> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val feedUrl = obj.optString("feedUrl").trim()
+                    if (feedUrl.isNotBlank()) {
+                        add(
+                            CustomBookServer(
+                                id = obj.optString("id").ifBlank { feedUrl.hashCode().toString() },
+                                name = obj.optString("name").ifBlank { "Custom Server" },
+                                feedUrl = feedUrl,
+                                searchUrlTemplate = obj.optString("searchUrlTemplate").trim()
+                            )
+                        )
+                    }
                 }
             }
         }.getOrDefault(emptyList())
