@@ -472,8 +472,8 @@ object OpenLibraryDiscoverRepository {
     }
 
     /**
-     * Parses Open Library JSON responses for `/trending/*.json`, `/subjects/*.json`,
-     * and `/search.json` into a unified [DiscoverBookItem] list.
+     * Parses Open Library JSON responses for trending, subjects,
+     * and search endpoints into a unified [DiscoverBookItem] list.
      */
     internal fun parseBooksJson(jsonText: String): List<DiscoverBookItem> {
         val root = JSONObject(jsonText)
