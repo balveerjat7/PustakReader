@@ -105,20 +105,20 @@ class OpenLibraryDiscoverRepositoryTest {
 
     @Test
     fun buildPaginatedEndpoint_handlesSearchSubjectsAndTrending() {
-        assertEquals(
-            "/search.json?q=subject:classics&sort=rating&limit=50&page=2",
-            OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
-                "/search.json?q=subject:classics&sort=rating&limit=30",
-                page = 2,
-                pageSize = 50
-            )
+        val searchUrl = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/search.json?q=subject:classics&sort=rating&limit=30",
+            page = 2,
+            pageSize = 24
         )
+        assertTrue(searchUrl.startsWith("/search.json?q=subject:classics&sort=rating&limit=24"))
+        assertTrue(searchUrl.contains("fields="))
+        assertTrue(searchUrl.endsWith("&page=2"))
         assertEquals(
-            "/subjects/fiction.json?limit=50&offset=50",
+            "/subjects/fiction.json?limit=24&offset=24",
             OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
                 "/subjects/fiction.json?limit=30",
                 page = 2,
-                pageSize = 50
+                pageSize = 24
             )
         )
         assertEquals(

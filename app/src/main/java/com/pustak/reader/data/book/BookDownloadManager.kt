@@ -312,7 +312,14 @@ object BookDownloadManager {
 
             updateTask(taskId) { it.copy(status = DownloadStatus.IMPORTING, speedBytesPerSec = 0L) }
 
-            when (val outcome = bookImporter.importFromUri(Uri.fromFile(destFile))) {
+            val taskSnapshot = _tasks.value.firstOrNull { it.id == taskId }
+            when (
+                val outcome = bookImporter.importFromUri(
+                    uri = Uri.fromFile(destFile),
+                    fallbackTitle = taskSnapshot?.title,
+                    fallbackAuthor = taskSnapshot?.author
+                )
+            ) {
                 is ImportOutcome.Added -> finishSuccess(taskId, outcome.book.id, false)
                 is ImportOutcome.Duplicate -> finishSuccess(taskId, outcome.existing.id, true)
                 is ImportOutcome.Failed -> {

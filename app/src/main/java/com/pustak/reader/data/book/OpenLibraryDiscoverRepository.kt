@@ -380,18 +380,19 @@ object OpenLibraryDiscoverRepository {
     )
 
     private val coverLock = Any()
-    private val coverSemaphore = Semaphore(4)
-    private val coverMemoryCache = object : LinkedHashMap<String, Bitmap>(80, 0.75f, true) {
+    private val coverSemaphore = Semaphore(8)
+    private val coverMemoryCache = object : LinkedHashMap<String, Bitmap>(150, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
-            return size > 80
+            return size > 150
         }
     }
 
     const val PAGE_SIZE = 24
+    private const val SEARCH_FIELDS = "key,title,author_name,first_publish_year,cover_i,edition_count,ratings_average,ia,public_scan_b,ebook_access"
 
     /**
-     * Converts any Open Library list/genre endpoint path into a paginated URL with a larger
-     * page size so users can browse hundreds of books instead of a small 10–30 item slice.
+     * Converts any Open Library list/genre endpoint path into a fast paginated URL
+     * with field projection on `/search.json` to keep payloads small and avoid timeouts.
      */
     internal fun buildPaginatedEndpoint(endpointPath: String, page: Int, pageSize: Int = PAGE_SIZE): String {
         val safePage = page.coerceAtLeast(1)
@@ -401,7 +402,10 @@ object OpenLibraryDiscoverRepository {
             if (base.contains("?")) "$base&limit=$safeSize" else "$base?limit=$safeSize"
         }
         return when {
-            withLimit.startsWith("/search.json") -> "$withLimit&page=$safePage"
+            withLimit.startsWith("/search.json") -> {
+                val withFields = if (withLimit.contains("fields=")) withLimit else "$withLimit&fields=$SEARCH_FIELDS"
+                "$withFields&page=$safePage"
+            }
             else -> "$withLimit&offset=${(safePage - 1) * safeSize}"
         }
     }
@@ -425,12 +429,20 @@ object OpenLibraryDiscoverRepository {
             }
 
             val path = buildPaginatedEndpoint(listDef.endpointPath, page = safePage, pageSize = PAGE_SIZE)
-            val body = httpGet("$API_BASE$path")
-            val items = parseBooksJson(body)
-            if (items.isNotEmpty()) {
-                runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
+            try {
+                val body = httpGet("$API_BASE$path")
+                val items = parseBooksJson(body)
+                if (items.isNotEmpty()) {
+                    runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
+                }
+                items
+            } catch (e: Exception) {
+                val stale = cacheFile.takeIf { it.exists() }?.let {
+                    runCatching { parseBooksJson(it.readText(Charsets.UTF_8)) }.getOrNull()
+                }
+                if (!stale.isNullOrEmpty()) return@runCatching stale
+                throw e
             }
-            items
         }
     }
 
@@ -459,7 +471,7 @@ object OpenLibraryDiscoverRepository {
             val encoded = URLEncoder.encode(rawQuery, "UTF-8")
             if (encoded.isBlank()) return@runCatching emptyList()
             val safePage = page.coerceAtLeast(1)
-            val body = httpGet("$API_BASE/search.json?q=$encoded&limit=$PAGE_SIZE&page=$safePage")
+            val body = httpGet("$API_BASE/search.json?q=$encoded&fields=$SEARCH_FIELDS&limit=$PAGE_SIZE&page=$safePage")
             val items = parseBooksJson(body)
             if (publicDomainOnly) items.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else items
         }
@@ -507,12 +519,20 @@ object OpenLibraryDiscoverRepository {
                 }
             }
 
-            val body = httpGet("$API_BASE/search.json?q=$encoded&sort=editions&limit=$PAGE_SIZE&page=$safePage")
-            val items = parseBooksJson(body).filter { !it.iaIdentifier.isNullOrBlank() }
-            if (items.isNotEmpty() && cacheFile != null) {
-                runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
+            try {
+                val body = httpGet("$API_BASE/search.json?q=$encoded&sort=editions&fields=$SEARCH_FIELDS&limit=$PAGE_SIZE&page=$safePage")
+                val items = parseBooksJson(body).filter { !it.iaIdentifier.isNullOrBlank() }
+                if (items.isNotEmpty() && cacheFile != null) {
+                    runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
+                }
+                items
+            } catch (e: Exception) {
+                val stale = cacheFile?.takeIf { it.exists() }?.let {
+                    runCatching { parseBooksJson(it.readText(Charsets.UTF_8)) }.getOrNull()
+                }?.filter { !it.iaIdentifier.isNullOrBlank() }
+                if (!stale.isNullOrEmpty()) return@runCatching stale
+                throw e
             }
-            items
         }
     }
 
@@ -594,23 +614,30 @@ object OpenLibraryDiscoverRepository {
     }
 
     private fun httpGet(urlStr: String): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            requestMethod = "GET"
-            connectTimeout = 12_000
-            readTimeout = 15_000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "PustakReader-Android/1.11")
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("Catalog request failed (HTTP $code)")
+        var lastError: Exception? = null
+        val timeouts = listOf(10_000 to 12_000, 12_000 to 18_000)
+        for ((connectMs, readMs) in timeouts) {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                requestMethod = "GET"
+                connectTimeout = connectMs
+                readTimeout = readMs
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "PustakReader-Android/1.16")
             }
-            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            conn.disconnect()
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw IllegalStateException("Catalog request failed (HTTP $code)")
+                }
+                return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (e: java.net.SocketTimeoutException) {
+                lastError = e
+            } finally {
+                conn.disconnect()
+            }
         }
+        throw lastError ?: IllegalStateException("Catalog request timed out")
     }
 
     /**

@@ -131,7 +131,12 @@ class BookImporter(
     /**
      * Imports a single EPUB/PDF URI with SHA-256 duplicate detection.
      */
-    suspend fun importFromUri(uri: Uri, allowDuplicate: Boolean = false): ImportOutcome = withContext(Dispatchers.IO) {
+    suspend fun importFromUri(
+        uri: Uri,
+        allowDuplicate: Boolean = false,
+        fallbackTitle: String? = null,
+        fallbackAuthor: String? = null
+    ): ImportOutcome = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(uri)
             ?: uri.lastPathSegment?.substringAfterLast('/')
             ?: "imported_book_${System.currentTimeMillis()}"
@@ -173,18 +178,40 @@ class BookImporter(
                 }
             }
 
+            val cleanFallbackTitle = fallbackTitle?.trim()?.takeIf { it.isNotBlank() }
+            val cleanFallbackAuthor = fallbackAuthor?.trim()?.takeIf {
+                it.isNotBlank() && !it.equals("Unknown Author", ignoreCase = true)
+            }
+
             val entity = if (isEpub) {
                 val meta = EpubParser.parseMetadata(outFile, coversDir)
+                val looksLikeRawFilename = meta.title.isBlank() ||
+                    meta.title.lowercase().startsWith("ia epub") ||
+                    meta.title.lowercase().startsWith("ia_epub") ||
+                    meta.title.lowercase().startsWith("gutenberg_")
+                val finalTitle = if (looksLikeRawFilename && cleanFallbackTitle != null) {
+                    cleanFallbackTitle
+                } else {
+                    meta.title.ifBlank { cleanFallbackTitle ?: "Untitled Book" }
+                }
+                val finalAuthor = if (
+                    (meta.author.isBlank() || meta.author.equals("Unknown Author", ignoreCase = true)) &&
+                    cleanFallbackAuthor != null
+                ) {
+                    cleanFallbackAuthor
+                } else {
+                    meta.author.ifBlank { cleanFallbackAuthor ?: "Unknown Author" }
+                }
                 if (!allowDuplicate) {
-                    val existing = bookDao.findBySizeAndTitle(outFile.length(), meta.title)
+                    val existing = bookDao.findBySizeAndTitle(outFile.length(), finalTitle)
                     if (existing != null && File(existing.filePath).exists()) {
                         outFile.delete()
                         return@withContext ImportOutcome.Duplicate(existing, displayName)
                     }
                 }
                 BookEntity(
-                    title = meta.title,
-                    author = meta.author,
+                    title = finalTitle,
+                    author = finalAuthor,
                     format = BookFormat.EPUB.name,
                     filePath = outFile.absolutePath,
                     coverPath = meta.coverPath,
@@ -193,7 +220,8 @@ class BookImporter(
                     fileHash = hash
                 )
             } else {
-                val cleanTitle = displayName.substringBeforeLast('.').replace('_', ' ').ifBlank { "PDF Document" }
+                val cleanTitle = cleanFallbackTitle
+                    ?: displayName.substringBeforeLast('.').replace('_', ' ').ifBlank { "PDF Document" }
                 if (!allowDuplicate) {
                     val existing = bookDao.findBySizeAndTitle(outFile.length(), cleanTitle)
                     if (existing != null && File(existing.filePath).exists()) {
@@ -204,7 +232,7 @@ class BookImporter(
                 val (pageCount, coverPath) = renderPdfCoverAndCount(outFile)
                 BookEntity(
                     title = cleanTitle,
-                    author = "PDF Document",
+                    author = cleanFallbackAuthor ?: "PDF Document",
                     format = BookFormat.PDF.name,
                     filePath = outFile.absolutePath,
                     coverPath = coverPath,

@@ -1362,7 +1362,7 @@ private fun DiscoverBookRow(
     item: DiscoverBookItem,
     onClick: () -> Unit
 ) {
-    val coverUrl = item.coverUrl("M")
+    val coverUrl = item.coverUrl("S")
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
