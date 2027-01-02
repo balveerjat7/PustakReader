@@ -392,11 +392,66 @@ object OpenLibraryDiscoverRepository {
 
     /**
      * Converts any Open Library list/genre endpoint path into a fast paginated URL
-     * with field projection on `/search.json` to keep payloads small and avoid timeouts.
+     * with field projection on `/search.json`.
+     *
+     * When [freeOnly] or a year range ([yearStart]/[yearEnd]) is provided, this preserves the
+     * list's real subject/query (instead of searching the display title text like "Trending Today")
+     * and routes through `/search.json` sorted by editions so results are relevant and paginated.
      */
-    internal fun buildPaginatedEndpoint(endpointPath: String, page: Int, pageSize: Int = PAGE_SIZE): String {
+    internal fun buildPaginatedEndpoint(
+        endpointPath: String,
+        page: Int,
+        pageSize: Int = PAGE_SIZE,
+        freeOnly: Boolean = false,
+        yearStart: Int? = null,
+        yearEnd: Int? = null
+    ): String {
         val safePage = page.coerceAtLeast(1)
         val safeSize = pageSize.coerceIn(10, 100)
+        val hasYearFilter = yearStart != null || yearEnd != null
+
+        if (freeOnly || hasYearFilter) {
+            val rawQ = when {
+                endpointPath.startsWith("/search.json") -> {
+                    Regex("[?&]q=([^&]+)").find(endpointPath)?.groupValues?.getOrNull(1)
+                        ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it.replace("+", " ")) }
+                        ?.trim()
+                        .orEmpty()
+                }
+                endpointPath.startsWith("/subjects/") -> {
+                    val slug = endpointPath.removePrefix("/subjects/").substringBefore(".json").trim()
+                    if (slug.isNotBlank()) "subject:$slug" else "subject:fiction"
+                }
+                else -> "subject:fiction"
+            }
+
+            val qParts = buildList {
+                if (rawQ.isNotBlank()) add("($rawQ)")
+                when {
+                    yearStart != null && yearEnd != null -> add("first_publish_year:[$yearStart TO $yearEnd]")
+                    yearStart != null -> add("first_publish_year:[$yearStart TO 3000]")
+                    yearEnd != null -> add("first_publish_year:[0 TO $yearEnd]")
+                }
+                if (freeOnly) {
+                    if (!rawQ.contains("ebook_access:public")) add("ebook_access:public")
+                    if (!rawQ.contains("has_fulltext:true")) add("has_fulltext:true")
+                }
+            }
+            val encodedQ = URLEncoder.encode(qParts.joinToString(" AND "), "UTF-8")
+            val sortParam = if (freeOnly) "editions" else {
+                Regex("[?&]sort=([^&]+)").find(endpointPath)?.groupValues?.getOrNull(1) ?: "editions"
+            }
+            return "/search.json?q=$encodedQ&sort=$sortParam&fields=$SEARCH_FIELDS&limit=$safeSize&page=$safePage"
+        }
+
+        // Open Library /trending/*.json endpoints ignore offset and cap at ~50 unique books.
+        // For page 2+, continue seamlessly with popular fiction/books sorted by editions
+        // so scrolling keeps showing fresh books instead of repeating the same list.
+        if (endpointPath.startsWith("/trending/") && safePage > 1) {
+            val encodedQ = URLEncoder.encode("subject:fiction", "UTF-8")
+            return "/search.json?q=$encodedQ&sort=editions&fields=$SEARCH_FIELDS&limit=$safeSize&page=$safePage"
+        }
+
         val base = endpointPath.replace(Regex("limit=\\d+"), "limit=$safeSize")
         val withLimit = if (base.contains("limit=")) base else {
             if (base.contains("?")) "$base&limit=$safeSize" else "$base?limit=$safeSize"
@@ -406,6 +461,10 @@ object OpenLibraryDiscoverRepository {
                 val withFields = if (withLimit.contains("fields=")) withLimit else "$withLimit&fields=$SEARCH_FIELDS"
                 "$withFields&page=$safePage"
             }
+            withLimit.startsWith("/trending/") -> {
+                // Ask for up to 50 unique trending books in one fast call on page 1
+                withLimit.replace(Regex("limit=\\d+"), "limit=50")
+            }
             else -> "$withLimit&offset=${(safePage - 1) * safeSize}"
         }
     }
@@ -414,24 +473,41 @@ object OpenLibraryDiscoverRepository {
         context: Context,
         listDef: DiscoverListDef,
         page: Int = 1,
+        freeOnly: Boolean = false,
+        yearStart: Int? = null,
+        yearEnd: Int? = null,
         forceRefresh: Boolean = false
     ): Result<List<DiscoverBookItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val safePage = page.coerceAtLeast(1)
             val cacheDir = File(context.cacheDir, "discover_cache").apply { mkdirs() }
-            val cacheFile = File(cacheDir, "${listDef.id}_p${safePage}.json")
+            val filterTag = buildString {
+                if (freeOnly) append("_free")
+                if (yearStart != null) append("_y${yearStart}")
+                if (yearEnd != null) append("_t${yearEnd}")
+            }
+            val cacheFile = File(cacheDir, "${listDef.id}${filterTag}_p$safePage.json")
             if (!forceRefresh && cacheFile.exists()) {
                 val age = System.currentTimeMillis() - cacheFile.lastModified()
                 if (age in 0..CACHE_TTL_MS) {
                     val cachedItems = runCatching { parseBooksJson(cacheFile.readText(Charsets.UTF_8)) }.getOrNull()
-                    if (!cachedItems.isNullOrEmpty()) return@runCatching cachedItems
+                    val filtered = if (freeOnly) cachedItems?.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else cachedItems
+                    if (!filtered.isNullOrEmpty()) return@runCatching filtered
                 }
             }
 
-            val path = buildPaginatedEndpoint(listDef.endpointPath, page = safePage, pageSize = PAGE_SIZE)
+            val path = buildPaginatedEndpoint(
+                endpointPath = listDef.endpointPath,
+                page = safePage,
+                pageSize = PAGE_SIZE,
+                freeOnly = freeOnly,
+                yearStart = yearStart,
+                yearEnd = yearEnd
+            )
             try {
                 val body = httpGet("$API_BASE$path")
-                val items = parseBooksJson(body)
+                val parsed = parseBooksJson(body)
+                val items = if (freeOnly) parsed.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else parsed
                 if (items.isNotEmpty()) {
                     runCatching { cacheFile.writeText(body, Charsets.UTF_8) }
                 }
@@ -439,6 +515,8 @@ object OpenLibraryDiscoverRepository {
             } catch (e: Exception) {
                 val stale = cacheFile.takeIf { it.exists() }?.let {
                     runCatching { parseBooksJson(it.readText(Charsets.UTF_8)) }.getOrNull()
+                }?.let { list ->
+                    if (freeOnly) list.filter { it.isPublicDomain || !it.iaIdentifier.isNullOrBlank() } else list
                 }
                 if (!stale.isNullOrEmpty()) return@runCatching stale
                 throw e

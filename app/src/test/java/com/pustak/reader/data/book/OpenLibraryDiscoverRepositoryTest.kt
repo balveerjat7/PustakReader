@@ -122,12 +122,46 @@ class OpenLibraryDiscoverRepositoryTest {
             )
         )
         assertEquals(
-            "/trending/forever.json?limit=50&offset=0",
+            "/trending/forever.json?limit=50",
             OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
                 "/trending/forever.json?limit=30",
                 page = 1,
-                pageSize = 50
+                pageSize = 24
             )
         )
+    }
+
+    @Test
+    fun buildPaginatedEndpoint_preservesRealQueryAndHandlesTrendingPage2() {
+        val trendingPage2 = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/trending/daily.json?limit=30",
+            page = 2,
+            pageSize = 24
+        )
+        assertTrue(trendingPage2.startsWith("/search.json?"))
+        assertTrue(trendingPage2.contains("subject%3Afiction"))
+        assertTrue(trendingPage2.endsWith("&page=2"))
+
+        val classicsFree = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/search.json?q=subject:classics&sort=rating&limit=30",
+            page = 1,
+            pageSize = 24,
+            freeOnly = true
+        )
+        assertTrue(classicsFree.contains("subject%3Aclassics"))
+        assertTrue(classicsFree.contains("ebook_access%3Apublic"))
+        assertTrue(classicsFree.contains("sort=editions"))
+
+        val genreFreeYear = OpenLibraryDiscoverRepository.buildPaginatedEndpoint(
+            "/subjects/fiction.json?limit=30",
+            page = 1,
+            pageSize = 24,
+            freeOnly = true,
+            yearStart = 1800,
+            yearEnd = 1900
+        )
+        assertTrue(genreFreeYear.contains("subject%3Afiction"))
+        assertTrue(genreFreeYear.contains("1800+TO+1900"))
+        assertTrue(genreFreeYear.contains("ebook_access%3Apublic"))
     }
 }

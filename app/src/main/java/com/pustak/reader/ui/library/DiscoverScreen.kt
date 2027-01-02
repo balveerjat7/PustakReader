@@ -237,22 +237,29 @@ fun DiscoverScreen(
         currentPage = 1
         hasMorePages = false
         val force = refreshNonce > 0
-        val result = if (activeSearchTerm.isNotBlank() || freeOnlyFilter || discoverYearStart != null || discoverYearEnd != null) {
-            val q = if (activeSearchTerm.isNotBlank()) activeSearchTerm else (listDef?.title ?: "")
+        val result = if (activeSearchTerm.isNotBlank()) {
             OpenLibraryDiscoverRepository.searchBooks(
-                query = q,
+                query = activeSearchTerm,
                 page = 1,
                 yearStart = discoverYearStart,
                 yearEnd = discoverYearEnd,
                 publicDomainOnly = freeOnlyFilter
             )
         } else {
-            OpenLibraryDiscoverRepository.fetchList(context, listDef!!, page = 1, forceRefresh = force)
+            OpenLibraryDiscoverRepository.fetchList(
+                context = context,
+                listDef = listDef!!,
+                page = 1,
+                freeOnly = freeOnlyFilter,
+                yearStart = discoverYearStart,
+                yearEnd = discoverYearEnd,
+                forceRefresh = force
+            )
         }
         result
             .onSuccess { items ->
                 discoverItems = items
-                hasMorePages = items.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
+                hasMorePages = items.size >= (if (freeOnlyFilter) 8 else OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
             }
             .onFailure { discoverError = it.message ?: "Could not load catalog. Check internet connection." }
         isLoadingDiscover = false
@@ -261,21 +268,27 @@ fun DiscoverScreen(
     fun loadMoreDiscoverBooks() {
         if (isLoadingDiscover || isLoadingMore || !hasMorePages) return
         val listDef = openedListDef
-        if (activeSearchTerm.isBlank() && listDef == null && !freeOnlyFilter && discoverYearStart == null && discoverYearEnd == null) return
+        if (activeSearchTerm.isBlank() && listDef == null) return
         val nextPage = currentPage + 1
         isLoadingMore = true
         scope.launch {
-            val result = if (activeSearchTerm.isNotBlank() || freeOnlyFilter || discoverYearStart != null || discoverYearEnd != null) {
-                val q = if (activeSearchTerm.isNotBlank()) activeSearchTerm else (listDef?.title ?: "")
+            val result = if (activeSearchTerm.isNotBlank()) {
                 OpenLibraryDiscoverRepository.searchBooks(
-                    query = q,
+                    query = activeSearchTerm,
                     page = nextPage,
                     yearStart = discoverYearStart,
                     yearEnd = discoverYearEnd,
                     publicDomainOnly = freeOnlyFilter
                 )
             } else {
-                OpenLibraryDiscoverRepository.fetchList(context, listDef!!, page = nextPage)
+                OpenLibraryDiscoverRepository.fetchList(
+                    context = context,
+                    listDef = listDef!!,
+                    page = nextPage,
+                    freeOnly = freeOnlyFilter,
+                    yearStart = discoverYearStart,
+                    yearEnd = discoverYearEnd
+                )
             }
             result.onSuccess { more ->
                 val seen = discoverItems.mapTo(HashSet()) { it.workKey.ifBlank { "${it.title}_${it.author}" } }
@@ -283,8 +296,10 @@ fun DiscoverScreen(
                 if (fresh.isNotEmpty()) {
                     discoverItems = discoverItems + fresh
                     currentPage = nextPage
+                    hasMorePages = more.size >= (if (freeOnlyFilter) 8 else OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
+                } else {
+                    hasMorePages = false
                 }
-                hasMorePages = more.size >= (OpenLibraryDiscoverRepository.PAGE_SIZE / 2)
             }.onFailure {
                 Toast.makeText(context, it.message ?: "Could not load more books", Toast.LENGTH_SHORT).show()
             }
