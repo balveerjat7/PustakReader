@@ -3,6 +3,8 @@
 
     <!-- Internet access for optional online dictionary, context translation, Wikipedia, and Project Gutenberg downloads -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Download progress notifications with Pause/Resume/Cancel actions (Android 13+ runtime prompt) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Android 11+ package visibility for external dictionary, translation, and TTS intents -->
     <queries>
@@ -68,6 +70,11 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+
+        <!-- Pause / Resume / Cancel actions on download notifications -->
+        <receiver
+            android:name=".data.book.DownloadActionReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

@@ -156,7 +156,7 @@ fun DiscoverScreen(
     val scope = rememberCoroutineScope()
     val downloadTasks by BookDownloadManager.tasks.collectAsState()
     val tasksById = remember(downloadTasks) { downloadTasks.associateBy { it.id } }
-    val activeDownloadCount = remember(downloadTasks) { downloadTasks.count { it.isActive } }
+    val activeDownloadCount = remember(downloadTasks) { downloadTasks.count { it.isRunning } }
 
     var showDownloadsSheet by remember { mutableStateOf(false) }
 
@@ -758,7 +758,7 @@ fun DiscoverScreen(
                         }
                         else -> {
                             val listState = rememberLazyListState()
-                            LaunchedEffect(listState, visibleDiscoverItems.size, hasMorePages, isLoadingMore, isLoadingDiscover) {
+                            LaunchedEffect(listState, visibleDiscoverItems.size, hasMorePages, isLoadingMore, isLoadingDiscover, activeSearchTerm, discoverYearStart, discoverYearEnd, freeOnlyFilter, openedListDef?.id) {
                                 snapshotFlow {
                                     val info = listState.layoutInfo
                                     val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -879,7 +879,7 @@ fun DiscoverScreen(
                     }
                 }
 
-                Row(
+                if (selectedFreeSource != FreeCatalogSource.STANDARD_EBOOKS) Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1019,7 +1019,7 @@ fun DiscoverScreen(
                     }
                     selectedFreeSource == FreeCatalogSource.ARCHIVE_FREE -> {
                         val listState = rememberLazyListState()
-                        LaunchedEffect(listState, archiveFreeItems.size, freeHasMore, isLoadingMoreFree, isLoadingFree) {
+                        LaunchedEffect(listState, archiveFreeItems.size, freeHasMore, isLoadingMoreFree, isLoadingFree, freeYearStart, freeYearEnd, selectedFreeTopic, selectedFreeSource, freeSearchQuery) {
                             snapshotFlow {
                                 val info = listState.layoutInfo
                                 (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
@@ -1125,6 +1125,8 @@ fun DiscoverScreen(
         DownloadsQueueSheet(
             tasks = downloadTasks,
             onCancel = { BookDownloadManager.cancel(it) },
+            onPause = { BookDownloadManager.pause(it) },
+            onResume = { BookDownloadManager.resume(context, it) },
             onRetry = { BookDownloadManager.retry(context, it, bookImporter) },
             onOpenBook = { id ->
                 showDownloadsSheet = false
@@ -1249,18 +1251,22 @@ private fun FreeClassicDownloadCard(
             if (task != null && task.isActive) {
                 Spacer(Modifier.height(8.dp))
                 val frac = task.progressFraction
-                if (frac != null && task.status == DownloadStatus.DOWNLOADING) {
-                    LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                when {
+                    frac != null && (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.PAUSED) ->
+                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                    task.status != DownloadStatus.PAUSED ->
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 Spacer(Modifier.height(3.dp))
                 val statusText = when (task.status) {
                     DownloadStatus.QUEUED -> "Queued…"
+                    DownloadStatus.PAUSED -> "Paused — tap Get/Resume to continue"
                     DownloadStatus.IMPORTING -> "Importing into Library…"
                     else -> {
                         val done = BookDownloadManager.formatBytes(task.downloadedBytes)
-                        if (task.totalBytes > 0) "$done / ${BookDownloadManager.formatBytes(task.totalBytes)}" else done
+                        val total = if (task.totalBytes > 0) " / ${BookDownloadManager.formatBytes(task.totalBytes)}" else ""
+                        val speed = BookDownloadManager.formatSpeed(task.speedBytesPerSec)
+                        "$done$total" + if (speed.isNotBlank()) " · $speed" else ""
                     }
                 }
                 Text(
@@ -1744,6 +1750,8 @@ private fun DiscoverBookDetailSheet(
 private fun DownloadsQueueSheet(
     tasks: List<DownloadTask>,
     onCancel: (String) -> Unit,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
     onRetry: (String) -> Unit,
     onOpenBook: (Long) -> Unit,
     onClearFinished: () -> Unit,
@@ -1817,8 +1825,23 @@ private fun DownloadsQueueSheet(
                                         )
                                     }
                                     when (task.status) {
-                                        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.IMPORTING -> {
-                                            TextButton(onClick = { onCancel(task.id) }) { Text("Cancel") }
+                                        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                TextButton(onClick = { onPause(task.id) }) { Text("Pause", fontSize = 12.sp) }
+                                                TextButton(onClick = { onCancel(task.id) }) { Text("Cancel", fontSize = 12.sp) }
+                                            }
+                                        }
+                                        DownloadStatus.IMPORTING -> {
+                                            TextButton(onClick = { onCancel(task.id) }, enabled = false) { Text("Importing…") }
+                                        }
+                                        DownloadStatus.PAUSED -> {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Button(
+                                                    onClick = { onResume(task.id) },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                                ) { Text("Resume", fontSize = 12.sp) }
+                                                TextButton(onClick = { onCancel(task.id) }) { Text("Cancel", fontSize = 12.sp) }
+                                            }
                                         }
                                         DownloadStatus.COMPLETED -> {
                                             Button(
@@ -1837,17 +1860,26 @@ private fun DownloadsQueueSheet(
                                 if (task.isActive) {
                                     Spacer(Modifier.height(6.dp))
                                     val frac = task.progressFraction
-                                    if (frac != null && task.status == DownloadStatus.DOWNLOADING) {
-                                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                                    } else {
-                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    when {
+                                        task.status == DownloadStatus.PAUSED && frac != null ->
+                                            LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                                        frac != null && task.status == DownloadStatus.DOWNLOADING ->
+                                            LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                                        task.status != DownloadStatus.PAUSED ->
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
                                     val label = when (task.status) {
-                                        DownloadStatus.QUEUED -> "Queued"
+                                        DownloadStatus.QUEUED -> "Queued…"
+                                        DownloadStatus.PAUSED -> {
+                                            val done = BookDownloadManager.formatBytes(task.downloadedBytes)
+                                            "Paused · $done downloaded — Resume to continue"
+                                        }
                                         DownloadStatus.IMPORTING -> "Importing into Library…"
                                         else -> {
                                             val done = BookDownloadManager.formatBytes(task.downloadedBytes)
-                                            if (task.totalBytes > 0) "$done / ${BookDownloadManager.formatBytes(task.totalBytes)}" else done
+                                            val total = if (task.totalBytes > 0) " / ${BookDownloadManager.formatBytes(task.totalBytes)}" else ""
+                                            val speed = BookDownloadManager.formatSpeed(task.speedBytesPerSec)
+                                            "$done$total" + if (speed.isNotBlank()) " · $speed" else ""
                                         }
                                     }
                                     Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

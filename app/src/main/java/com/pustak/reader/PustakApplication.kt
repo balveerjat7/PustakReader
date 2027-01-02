@@ -1,6 +1,7 @@
 package com.pustak.reader
 
 import android.app.Application
+import com.pustak.reader.data.book.BookDownloadManager
 import com.pustak.reader.data.book.BookImporter
 import com.pustak.reader.data.dictionary.DictionaryRepository
 import com.pustak.reader.data.local.PustakDatabase
@@ -17,5 +18,7 @@ class PustakApplication : Application() {
         super.onCreate()
         // Initialize PdfBox resources once for fast offline PDF text-layer extraction
         runCatching { PDFBoxResourceLoader.init(applicationContext) }
+        // Restore persisted download queue + wire notification actions
+        runCatching { BookDownloadManager.init(this, bookImporter) }
     }
 }

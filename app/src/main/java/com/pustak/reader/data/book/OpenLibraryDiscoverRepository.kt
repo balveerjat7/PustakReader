@@ -34,7 +34,9 @@ data class DownloadSourceOption(
     val author: String,
     val sourceLabel: String, // e.g. "Project Gutenberg" or "Internet Archive"
     val formatLabel: String, // "EPUB" or "PDF"
-    val downloadUrl: String
+    val downloadUrl: String,
+    val fallbackUrls: List<String> = emptyList(),
+    val expectedSha256: String? = null
 )
 
 data class DiscoverBookItem(
